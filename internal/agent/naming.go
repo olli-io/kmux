@@ -234,8 +234,8 @@ func resolveRunner(cmd string) string {
 //
 // With the sandbox enabled the whole line runs inside the runner, as
 // `<runner> [-s <settings>] -c '<agent line>'`, and the agent gets its
-// SandboxBin and SandboxArgs. A config session (dir in ~/.config) uses the config
-// settings file, which lets the agent write ~/.config; when that file is missing
+// SandboxBin and SandboxArgs. A config session (dir in ~/.config, or the home dir
+// itself) uses the config settings file, which lets the agent write ~/.config; when that file is missing
 // it falls back to the normal, stricter settings rather than to no sandbox.
 func BuildAgentCommand(kind, dir string, sb config.Sandbox) string {
 	k, ok := LookupKind(kind)
@@ -267,11 +267,16 @@ func BuildAgentCommand(kind, dir string, sb config.Sandbox) string {
 	return cmd + " -c " + shellQuote(line)
 }
 
-// IsConfigSession reports whether dir is the user config dir (~/.config) or below it.
+// IsConfigSession reports whether dir is the user config dir (~/.config) or below
+// it, or the home dir itself (dotfiles work there edits ~/.config too). Dirs below
+// home other than ~/.config, such as ~/git/<project>, are not config sessions.
 func IsConfigSession(dir string) bool {
 	base, err := config.UserConfigBase()
 	if err != nil || dir == "" {
 		return false
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.Clean(dir) == filepath.Clean(home) {
+		return true
 	}
 	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(dir))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")

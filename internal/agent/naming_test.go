@@ -223,6 +223,7 @@ func TestAgentCommand(t *testing.T) {
 
 func TestAgentCommandSandboxed(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	cfgSettings := filepath.Join(home, "cfg.json")
 	sb := config.Sandbox{Command: "srt", ConfigSettings: cfgSettings}
@@ -252,7 +253,8 @@ func TestAgentCommandSandboxed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "srt -s '" + cfgSettings + "' -c 'pi --continue || pi'"
-	for _, dir := range []string{filepath.Join(home, ".config"), dotcfg} {
+	// The home dir itself is a config session too.
+	for _, dir := range []string{filepath.Join(home, ".config"), dotcfg, home} {
 		if got := BuildAgentCommand("pi", dir, sb); got != want {
 			t.Errorf("config session %s: cmd = %q, want %q", dir, got, want)
 		}
@@ -264,6 +266,10 @@ func TestAgentCommandSandboxed(t *testing.T) {
 	want = "srt -s '/s/normal.json' -c 'pi --continue || pi'"
 	if got := BuildAgentCommand("pi", filepath.Join(home, ".config-old"), sb); got != want {
 		t.Errorf("prefix sibling: cmd = %q, want %q", got, want)
+	}
+	// A project below home (not ~/.config) keeps the normal profile.
+	if got := BuildAgentCommand("pi", filepath.Join(home, "git", "proj"), sb); got != want {
+		t.Errorf("project below home: cmd = %q, want %q", got, want)
 	}
 }
 
