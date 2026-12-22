@@ -1,0 +1,70 @@
+//! The connection of the sidebar to the daemon. Worker threads send events to
+//! the main thread.
+
+use crate::proto::{Conn, Request, SnapshotMsg, client::subscribe_loop};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::mpsc::Sender;
+
+pub enum Event {
+    /// A snapshot, or `None` when the connection dropped.
+    Snapshot(Option<SnapshotMsg>),
+    Input(crossterm::event::Event),
+    /// A request failed.
+    Failed(String),
+}
+
+/// Subscribe to the daemon. Connect again with backoff.
+pub fn subscribe(tmux_socket: &Path, tx: Sender<Event>) {
+    let socket = tmux_socket.to_path_buf();
+    std::thread::spawn(move || {
+        subscribe_loop(&socket, |snapshot| {
+            tx.send(Event::Snapshot(snapshot)).is_ok()
+        });
+    });
+}
+
+/// Send one request on a connection of its own. The sidebar does not start
+/// the daemon.
+pub fn send(tmux_socket: PathBuf, request: Request, tx: Sender<Event>) {
+    std::thread::spawn(move || {
+        let result = Conn::connect(&tmux_socket).and_then(|mut conn| conn.request(&request));
+        if let Err(e) = result {
+            let _ = tx.send(Event::Failed(e.to_string()));
+        }
+    });
+}
+
+/// Run the command of a configured key in `sh`, in `dir`. The command also
+/// gets the directory in `KMUX_DIR` and the pane id of the agent in
+/// `KMUX_PANE`.
+pub fn run(command: String, dir: PathBuf, pane: String, tx: Sender<Event>) {
+    std::thread::spawn(move || {
+        let status = std::process::Command::new("sh")
+            .args(["-c", &command])
+            .current_dir(&dir)
+            .env("KMUX_DIR", &dir)
+            .env("KMUX_PANE", &pane)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let failure = match status {
+            Ok(status) if status.success() => return,
+            Ok(status) => format!("`{command}`: {status}"),
+            Err(e) => format!("`{command}`: {e}"),
+        };
+        let _ = tx.send(Event::Failed(failure));
+    });
+}
+
+/// Read the terminal.
+pub fn input(tx: Sender<Event>) {
+    std::thread::spawn(move || {
+        while let Ok(event) = crossterm::event::read() {
+            if tx.send(Event::Input(event)).is_err() {
+                break;
+            }
+        }
+    });
+}

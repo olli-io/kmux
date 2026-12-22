@@ -1,0 +1,101 @@
+//! `kmux _sidebar`: draws each snapshot of the daemon. It makes no tmux
+//! calls and reads no files. It starts a process only for a key of
+//! `sidebar.keys`.
+
+pub mod app;
+pub mod client;
+pub mod keymap;
+pub mod ui;
+
+use crate::domain::now_secs;
+use anyhow::Result;
+use app::App;
+use client::Event;
+use crossterm::event::{
+    DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
+    Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind,
+};
+use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// One spinner frame.
+const SPIN: Duration = Duration::from_millis(100);
+/// The elapsed times are drawn again after this time: they show seconds.
+const CLOCK: Duration = Duration::from_secs(1);
+
+pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
+    let (tx, rx) = mpsc::channel();
+    client::subscribe(tmux_socket, tx.clone());
+    client::input(tx.clone());
+
+    let mut terminal = ratatui::init();
+    let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange);
+    let start = Instant::now();
+    let mut app = App::default();
+    app.icons = config.icons;
+    app.align = config.align;
+    app.keys = config.keys;
+
+    let result = (|| -> Result<()> {
+        loop {
+            let frame = (start.elapsed().as_millis() / SPIN.as_millis()) as usize;
+            terminal.draw(|f| ui::draw(f, &mut app, frame, now_secs()))?;
+
+            let now = Instant::now();
+            // The animation timers run only while an agent needs them.
+            let mut timeout = if app.any_working() {
+                SPIN
+            } else if app.any_without_status() && ui::Icons::of(app.icons).animates_none() {
+                SPIN * ui::NONE_STEP as u32
+            } else {
+                CLOCK
+            };
+            if let Some(until) = app.frozen_until(now) {
+                timeout = timeout.min(until - now);
+            }
+            let request = match rx.recv_timeout(timeout) {
+                Ok(Event::Snapshot(snapshot)) => {
+                    app.set_snapshot(snapshot, Instant::now());
+                    None
+                }
+                Ok(Event::Failed(message)) => {
+                    app.message = Some(message);
+                    None
+                }
+                Ok(Event::Input(TermEvent::Key(key))) if key.kind == KeyEventKind::Press => {
+                    match app.command(key) {
+                        Some((command, dir, pane)) => {
+                            app.message = None;
+                            client::run(command, dir, pane, tx.clone());
+                            None
+                        }
+                        None => app.key(key, Instant::now()),
+                    }
+                }
+                Ok(Event::Input(TermEvent::Mouse(mouse)))
+                    if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
+                {
+                    app.click(mouse.row, Instant::now())
+                }
+                Ok(Event::Input(TermEvent::FocusGained | TermEvent::FocusLost)) => {
+                    app.focus_changed();
+                    None
+                }
+                Ok(Event::Input(_)) => None,
+                Err(RecvTimeoutError::Timeout) => {
+                    app.reorder(Instant::now());
+                    None
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
+            if let Some(request) = request {
+                client::send(tmux_socket.to_path_buf(), request, tx.clone());
+            }
+        }
+    })();
+
+    let _ = crossterm::execute!(std::io::stdout(), DisableFocusChange, DisableMouseCapture);
+    ratatui::restore();
+    result
+}

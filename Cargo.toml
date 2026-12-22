@@ -1,0 +1,36 @@
+[package]
+name = "kmux"
+version = "0.1.0"
+edition = "2024"
+description = "Shows AI coding agents in tmux: one sidebar, one agent pane"
+license = "MIT"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde_yaml = "0.9"
+anyhow = "1.0.103"
+thiserror = "2.0"
+ratatui = "0.30"
+crossterm = "0.29"
+signal-hook = "0.4"
+notify = "=9.0.0-rc.3"
+nix = { version = "0.31.2", features = ["fs", "process", "user", "hostname", "term"] }
+sha2 = "0.10"
+home = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+unicode-width = "0.2"
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,0 +1,437 @@
+//! Test harness: a private tmux server (`tmux -L kmux-test-<pid>-<n>`).
+//!
+//! Safety: each process gets `TMUX_TMPDIR` in a temporary directory and an
+//! explicit `KMUX_TMUX_SOCKET`, and `TMUX` is removed. A process can thus
+//! never reach the tmux server of the user, also not through a default.
+
+#![allow(dead_code)]
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+pub const EXE: &str = env!("CARGO_BIN_EXE_kmux");
+const PANE_DEBUG: &str = "#{session_name} #{window_id} #{pane_id} w=#{pane_width} role=#{@kmux_role} ui=#{@kmux_ui} #{@kmux_agent} seen=#{@kmux_seen}";
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+pub struct Env {
+    pub dir: tempfile::TempDir,
+    pub socket: PathBuf,
+    label: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaneRow {
+    pub session: String,
+    pub session_id: String,
+    pub window: String,
+    pub id: String,
+    pub role: String,
+    pub agent: String,
+    pub ui: bool,
+    pub width: u16,
+    pub active: bool,
+}
+
+impl Env {
+    pub fn new() -> Self {
+        Self::with_agent_command("sleep 100000")
+    }
+
+    /// A server whose agents run `command`.
+    pub fn with_agent_command(command: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let label = format!(
+            "kmux-test-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        );
+        let socket = dir
+            .path()
+            .join(format!("tmux-{}", nix::unistd::getuid()))
+            .join(&label);
+        let env = Env { dir, socket, label };
+        for sub in ["run", "state", "config/kmux", "projects", "claude"] {
+            std::fs::create_dir_all(env.path(sub)).unwrap();
+        }
+        let agent = format!("{{command: {command:?}}}");
+        std::fs::write(
+            env.path("config/kmux/config.yaml"),
+            format!(
+                "status_dir: {}\nproject_roots: [{}]\nagents:\n  claude: {agent}\n  opencode: {agent}\n  pi: {agent}\n",
+                env.path("status").display(),
+                env.path("projects").display(),
+            ),
+        )
+        .unwrap();
+
+        let mut start = Command::new("tmux");
+        start.args(["-L", &env.label, "-f", "/dev/null"]);
+        start.args(["new-session", "-d", "-s", "base", "-x", "200", "-y", "50"]);
+        start.arg("sleep 100000");
+        env.apply(&mut start);
+        let out = start.output().unwrap();
+        assert!(out.status.success(), "tmux: {out:?}");
+        assert_eq!(
+            env.tmux(&["display-message", "-p", "#{socket_path}"])
+                .trim(),
+            env.socket.display().to_string(),
+            "the private server must be at the expected socket"
+        );
+        env
+    }
+
+    pub fn path(&self, sub: &str) -> PathBuf {
+        self.dir.path().join(sub)
+    }
+
+    /// The environment of each process of a test.
+    fn apply(&self, cmd: &mut Command) {
+        cmd.env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("TMUX_TMPDIR", self.dir.path())
+            .env("KMUX_TMUX_SOCKET", &self.socket)
+            .env("XDG_RUNTIME_DIR", self.path("run"))
+            .env("XDG_STATE_HOME", self.path("state"))
+            .env("XDG_CONFIG_HOME", self.path("config"))
+            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
+            .env("OPENCODE_CONFIG_DIR", self.path("opencode"))
+            .env("PI_CODING_AGENT_DIR", self.path("pi"))
+            .env("KMUX_LOG", "debug");
+    }
+
+    pub fn tmux(&self, args: &[&str]) -> String {
+        let out = self.try_tmux(args);
+        assert!(out.status.success(), "tmux {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    pub fn try_tmux(&self, args: &[&str]) -> Output {
+        let mut cmd = Command::new("tmux");
+        cmd.arg("-S").arg(&self.socket).args(args);
+        self.apply(&mut cmd);
+        cmd.output().unwrap()
+    }
+
+    pub fn kmux_cmd(&self) -> Command {
+        let mut cmd = Command::new(EXE);
+        self.apply(&mut cmd);
+        cmd.stdin(Stdio::null());
+        cmd
+    }
+
+    pub fn kmux(&self, args: &[&str]) -> Output {
+        self.kmux_cmd().args(args).output().unwrap()
+    }
+
+    /// Run kmux, assert success, return the standard output.
+    pub fn ok(&self, args: &[&str]) -> String {
+        let out = self.kmux(args);
+        assert!(out.status.success(), "kmux {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Make a project directory with a `.git` directory.
+    pub fn project(&self, name: &str) -> PathBuf {
+        let dir = self.path("projects").join(name);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    /// Start an agent and return its id.
+    pub fn agent(&self, kind: &str, project: &str) -> String {
+        let dir = self.project(project);
+        self.ok(&["new", kind, dir.to_str().unwrap()])
+    }
+
+    pub fn panes(&self) -> Vec<PaneRow> {
+        let format = [
+            "#{session_name}",
+            "#{session_id}",
+            "#{window_id}",
+            "#{pane_id}",
+            "#{@kmux_role}",
+            "#{@kmux_agent}",
+            "#{@kmux_ui}",
+            "#{pane_width}",
+            "#{pane_active}",
+        ]
+        .join("\t");
+        self.tmux(&["list-panes", "-a", "-F", &format])
+            .lines()
+            .map(|line| {
+                let f: Vec<&str> = line.split('\t').collect();
+                PaneRow {
+                    session: f[0].to_string(),
+                    session_id: f[1].to_string(),
+                    window: f[2].to_string(),
+                    id: f[3].to_string(),
+                    role: f[4].to_string(),
+                    agent: f[5].to_string(),
+                    ui: f[6] == "1",
+                    width: f[7].parse().unwrap(),
+                    active: f[8] == "1",
+                }
+            })
+            .collect()
+    }
+
+    /// The panes of the UI window.
+    pub fn ui_panes(&self) -> Vec<PaneRow> {
+        self.panes().into_iter().filter(|p| p.ui).collect()
+    }
+
+    pub fn sidebar(&self) -> PaneRow {
+        self.ui_panes()
+            .into_iter()
+            .find(|p| p.role == "sidebar")
+            .expect("a sidebar pane")
+    }
+
+    /// The pane of the UI window that is not the sidebar.
+    pub fn slot(&self) -> Option<PaneRow> {
+        let mut others: Vec<PaneRow> = self
+            .ui_panes()
+            .into_iter()
+            .filter(|p| p.role != "sidebar")
+            .collect();
+        (others.len() == 1).then(|| others.remove(0))
+    }
+
+    /// The id of the agent on view, or an empty string. The pane of the
+    /// agent on view is in the slot.
+    pub fn on_view(&self) -> String {
+        self.slot().map(|p| p.agent).unwrap_or_default()
+    }
+
+    pub fn pane_of(&self, agent: &str) -> PaneRow {
+        self.panes()
+            .into_iter()
+            .find(|p| p.agent == agent)
+            .unwrap_or_else(|| panic!("no pane for {agent}"))
+    }
+
+    /// The number of clients of a session.
+    pub fn clients(&self, session_id: &str) -> usize {
+        self.tmux(&["list-clients", "-F", "#{session_id}"])
+            .lines()
+            .filter(|l| *l == session_id)
+            .count()
+    }
+
+    /// Each agent pane that is not on view is alone in a window of its own
+    /// session.
+    pub fn assert_agents_at_home(&self) {
+        let panes = self.panes();
+        for pane in panes.iter().filter(|p| !p.agent.is_empty() && !p.ui) {
+            let count = panes.iter().filter(|p| p.window == pane.window).count();
+            assert_eq!(count, 1, "{panes:#?}");
+        }
+    }
+
+    /// Run kmux in a new window of the base session, as from a different
+    /// terminal: `TMUX` is not set, the socket comes from the environment of
+    /// the private server. Returns the pane id of that terminal.
+    pub fn terminal(&self, args: &str) -> String {
+        self.tmux(&[
+            "new-window",
+            "-d",
+            "-t",
+            "base:",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            &format!("env -u TMUX -u TMUX_PANE '{EXE}' {args}; sleep 100000"),
+        ])
+        .trim()
+        .to_string()
+    }
+
+    /// Open the UI from a terminal, as the user does. With agents, the first
+    /// agent of the list is in the slot. Returns the pane id of the terminal.
+    pub fn open_ui_as_user(&self) -> String {
+        let terminal = self.terminal("");
+        let agents = self.panes().iter().any(|p| !p.agent.is_empty());
+        self.wait("the UI window with a slot and a client", || {
+            self.slot().is_some_and(|p| {
+                if agents {
+                    !p.agent.is_empty()
+                } else {
+                    p.role == "slot"
+                }
+            }) && self.clients(&self.sidebar().session_id) == 1
+        });
+        self.wait("the sidebar width", || self.sidebar().width == 56);
+        terminal
+    }
+
+    /// Open the UI, then show no agent in the slot.
+    pub fn open_ui(&self) -> String {
+        let terminal = self.open_ui_as_user();
+        self.hide();
+        self.wait("the empty slot", || {
+            self.slot().is_some_and(|p| p.role == "slot")
+        });
+        terminal
+    }
+
+    pub fn hide(&self) {
+        let mut wire = self.connect();
+        wire.send(r#"{"v":4,"type":"hide"}"#);
+        assert_eq!(wire.recv()["type"], "ok");
+    }
+
+    pub fn capture(&self, pane: &str) -> String {
+        self.tmux(&["capture-pane", "-p", "-t", pane])
+    }
+
+    pub fn keys(&self, pane: &str, keys: &[&str]) {
+        let mut args = vec!["send-keys", "-t", pane];
+        args.extend(keys);
+        self.tmux(&args);
+    }
+
+    /// Poll until the condition is true. Panics after 10 s.
+    pub fn wait(&self, what: &str, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            if Instant::now() > deadline {
+                let panes = String::from_utf8_lossy(
+                    &self
+                        .try_tmux(&["list-panes", "-a", "-F", PANE_DEBUG])
+                        .stdout,
+                )
+                .into_owned();
+                panic!(
+                    "timeout: {what}\npanes:\n{panes}\nlog:\n{}",
+                    self.log_tail()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn log(&self) -> String {
+        std::fs::read_to_string(self.path("state/kmux/daemon.log")).unwrap_or_default()
+    }
+
+    fn log_tail(&self) -> String {
+        let log = self.log();
+        let lines: Vec<&str> = log.lines().collect();
+        lines[lines.len().saturating_sub(30)..]
+            .iter()
+            .map(|l| l.chars().take(300).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The tmux invocations of the daemon (log lines), without snapshots.
+    pub fn tmux_writes(&self) -> Vec<String> {
+        self.log()
+            .lines()
+            .filter(|l| l.contains(" tmux: "))
+            .filter(|l| !l.contains("argv=[\"list-panes\""))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// All tmux invocations of the daemon (log lines).
+    pub fn tmux_calls(&self) -> usize {
+        self.log().lines().filter(|l| l.contains(" tmux: ")).count()
+    }
+
+    pub fn daemon_socket(&self) -> Option<PathBuf> {
+        std::fs::read_dir(self.path("run/kmux"))
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "sock"))
+    }
+
+    /// A raw connection to the daemon. The test does the framing itself.
+    pub fn connect(&self) -> Wire {
+        let path = self.daemon_socket().expect("a daemon socket");
+        let stream = UnixStream::connect(path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        Wire { stream }
+    }
+
+    /// Subscribe and return the connection and the first snapshot.
+    pub fn subscribe(&self) -> (Wire, serde_json::Value) {
+        let mut wire = self.connect();
+        wire.send(r#"{"v":4,"type":"subscribe"}"#);
+        let first = wire.recv();
+        assert_eq!(first["type"], "snapshot");
+        (wire, first)
+    }
+
+    /// The current snapshot of the daemon.
+    pub fn snapshot(&self) -> serde_json::Value {
+        self.subscribe().1
+    }
+
+    pub fn agent_field(&self, id: &str, field: &str) -> serde_json::Value {
+        self.snapshot()["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .map(|a| a[field].clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = self.kmux(&["daemon", "stop"]);
+        let _ = self.try_tmux(&["kill-server"]);
+    }
+}
+
+pub struct Wire {
+    stream: UnixStream,
+}
+
+impl Wire {
+    pub fn send(&mut self, json: &str) {
+        let mut buf = (json.len() as u32).to_be_bytes().to_vec();
+        buf.extend_from_slice(json.as_bytes());
+        self.stream.write_all(&buf).unwrap();
+    }
+
+    pub fn recv(&mut self) -> serde_json::Value {
+        let mut len = [0u8; 4];
+        self.stream.read_exact(&mut len).unwrap();
+        let mut payload = vec![0u8; u32::from_be_bytes(len) as usize];
+        self.stream.read_exact(&mut payload).unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    }
+
+    /// Read snapshots until one satisfies the condition.
+    pub fn until(&mut self, condition: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+        loop {
+            let msg = self.recv();
+            if msg["type"] == "snapshot" && condition(&msg) {
+                return msg;
+            }
+        }
+    }
+}
+
+pub fn ids(snapshot: &serde_json::Value) -> Vec<String> {
+    snapshot["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+pub fn exists(path: &Path) -> bool {
+    path.exists()
+}
