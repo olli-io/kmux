@@ -1,0 +1,39 @@
+{
+  "UserPromptSubmit": [
+    {
+      "hooks": [{ "type": "command", "command": "kmux status working" }]
+    }
+  ],
+  "PostToolUse": [
+    {
+      "hooks": [{ "type": "command", "command": "kmux status working" }]
+    }
+  ],
+  "PreToolUse": [
+    {
+      "matcher": "AskUserQuestion|ExitPlanMode",
+      "hooks": [{ "type": "command", "command": "kmux status waiting" }]
+    }
+  ],
+  "PermissionRequest": [
+    {
+      "hooks": [{ "type": "command", "command": "kmux status waiting" }]
+    }
+  ],
+  "Notification": [
+    {
+      "matcher": "permission_prompt|elicitation_dialog",
+      "hooks": [{ "type": "command", "command": "kmux status waiting" }]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [{ "type": "command", "command": "kmux status done" }]
+    }
+  ],
+  "Interrupt": [
+    {
+      "hooks": [{ "type": "command", "command": "kmux status clear" }]
+    }
+  ]
+}
