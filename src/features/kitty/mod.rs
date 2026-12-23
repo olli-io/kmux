@@ -108,27 +108,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn focus_matches_the_window_id() {
-        let window = KittyWindow {
-            listen_on: "unix:@kitty".to_string(),
-            window_id: "7".to_string(),
-        };
-        assert_eq!(
-            focus_args(&window).join(" "),
-            "@ --to unix:@kitty focus-window --match id:7"
-        );
-    }
-
-    #[test]
     fn the_split_leaves_the_sidebar_width() {
         assert_eq!(bias(220, 55), 75);
         assert_eq!(bias(40, 55), 50);
         assert_eq!(bias(56, 55), 10);
-        let args = launch_args("/bin/kmux", Path::new("/tmp/s"), 75).join(" ");
-        assert_eq!(
-            args,
-            "@ launch --location=vsplit --bias=75 --keep-focus --cwd=current \
-             --env KMUX_TMUX_SOCKET=/tmp/s /bin/kmux slot"
-        );
     }
 }

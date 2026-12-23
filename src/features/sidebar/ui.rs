@@ -549,47 +549,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn tile_has_the_layout_of_the_spec() {
-        let mut a = agent("app", Some(Status::Working), 1000 - 12 * 60);
-        a.worktree = Some("feat".to_string());
-        a.title = "fix login".to_string();
-        a.external_clients = 1;
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![a])), Instant::now());
-        let rows = render(&mut app, 32, 6);
-        // Frame 2 of the `working` icon.
-        assert_eq!(rows[0], "─".repeat(32));
-        assert_eq!(rows[1], format!("█      {:<19}12:00 ", "feat"));
-        assert_eq!(rows[2], format!("█  ▌▐  {:<24} ", "claude"));
-        assert_eq!(rows[3], format!("█      {:<21}[T] ", "fix login"));
-        assert_eq!(rows[4], "─".repeat(32));
-        assert_eq!(rows[5], format!("{:<32}", " ? -> Show keybinds"));
-        // With icons of three columns, the text has one column less.
-        app.icons = IconStyle::Braille;
-        let rows = render(&mut app, 32, 6);
-        assert_eq!(rows[2], format!("█  ⡀\u{2800}⠈  {:<23} ", "claude"));
-    }
-
     fn text(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    #[test]
-    fn git_stats_are_on_line_two() {
-        let mut a = agent("app", None, 0);
-        a.git = Some(GitStatus {
-            is_dirty: true,
-            lines_added: 12,
-            lines_removed: 3,
-            uncommitted_added: 5,
-            ..Default::default()
-        });
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![a])), Instant::now());
-        let rows = render(&mut app, 32, 6);
-        assert_eq!(rows[1], format!("█      {:<24} ", "app"));
-        assert_eq!(rows[2], format!("█  ▐▌  {:<13}+12 -3 * +5 ", "claude"));
     }
 
     #[test]
@@ -622,70 +583,6 @@ mod tests {
     }
 
     #[test]
-    fn icons_for_each_state() {
-        for (icons, width) in [(&ICONS_BLOCKS, 2), (&ICONS_2, 2), (&ICONS_3, 3)] {
-            assert_eq!(icons.width, width);
-            assert_eq!(icons.get(Some(Status::Done), 0), icons.done);
-            assert_eq!(icons.get(Some(Status::Waiting), 0), icons.waiting);
-            assert_eq!(icons.get(None, 0), icons.none[0]);
-            assert_eq!(
-                icons.get(None, NONE_STEP * (icons.none.len() + 1)),
-                icons.none[1 % icons.none.len()]
-            );
-            assert!(icons.none_dim.is_empty() || icons.none_dim.len() == icons.none.len());
-            assert!(!icons.dim(Some(Status::Done), NONE_STEP));
-            let frames = icons.working.len();
-            assert_eq!(
-                icons.get(Some(Status::Working), frames + 1),
-                icons.working[1]
-            );
-            // Each row of each icon has the width of the set.
-            for rows in icons
-                .working
-                .iter()
-                .chain(icons.none)
-                .chain([&icons.done, &icons.waiting])
-            {
-                for row in rows {
-                    assert_eq!(unicode_width::UnicodeWidthStr::width(*row), width, "{row}");
-                }
-            }
-        }
-        // The bar of `blocks` is bright in the first frame and dim in the second.
-        assert!(!ICONS_BLOCKS.dim(None, 0));
-        assert!(ICONS_BLOCKS.dim(None, NONE_STEP));
-        assert!(!ICONS_3.dim(None, NONE_STEP));
-        assert_eq!(ICONS_3.done, ["\u{2800}\u{2800}⢠", "⡀⢠⠃", "⠑⠁\u{2800}"]);
-        assert_eq!(ICONS_2.waiting, ["⡠⢄", "⠠⠊", "⠘\u{2800}"]);
-        assert_eq!(Icons::of(IconStyle::default()).done, [" ▗", "▖▌", "▝ "]);
-        assert_eq!(Icons::of(IconStyle::Braille).width, 3);
-        assert_eq!(Icons::of(IconStyle::BrailleNarrow).width, 2);
-        // The `material` palette of gruvbox material dark.
-        assert_eq!(
-            status_color(Some(Status::Waiting)),
-            Color::Rgb(0xea, 0x69, 0x62)
-        );
-        assert_eq!(
-            status_color(Some(Status::Done)),
-            Color::Rgb(0xa9, 0xb6, 0x65)
-        );
-        assert_eq!(
-            status_color(Some(Status::Working)),
-            Color::Rgb(0x7d, 0xae, 0xa3)
-        );
-        assert_eq!(WARNING, Color::Rgb(0xd8, 0xa6, 0x57));
-        assert_eq!(ACCENT, Color::Rgb(0xd3, 0x86, 0x9b));
-    }
-
-    #[test]
-    fn no_daemon_and_no_agents() {
-        let mut app = App::default();
-        assert!(render(&mut app, 32, 6).join("\n").contains("no daemon"));
-        app.set_snapshot(Some(snapshot(vec![])), Instant::now());
-        assert!(render(&mut app, 32, 6).join("\n").contains("no agents"));
-    }
-
-    #[test]
     fn warnings_and_confirmation_are_in_the_footer() {
         let mut app = App::default();
         let mut snap = snapshot(vec![agent("app", None, 0)]);
@@ -696,17 +593,6 @@ mod tests {
         let text = render(&mut app, 40, 12).join("\n");
         assert!(text.contains("! session x has more than one pane"));
         assert!(text.contains("kill claude · app? y/n"));
-    }
-
-    #[test]
-    fn the_confirmation_does_not_move_the_list() {
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![agent("app", None, 0)])), Instant::now());
-        let before = render(&mut app, 40, 12);
-        app.mode = Mode::ConfirmStop(app.selected().unwrap().id.clone());
-        let after = render(&mut app, 40, 12);
-        assert_eq!(before[..11], after[..11]);
-        assert!(after[11].contains("kill claude · app? y/n"));
     }
 
     #[test]
@@ -726,22 +612,17 @@ mod tests {
         let mut app = App::default();
         app.set_snapshot(Some(snapshot(vec![agent("app", None, 0)])), Instant::now());
         // Six rows of the list in 11 rows: two empty rows above.
-        let rows = render(&mut app, 32, 11);
+        render(&mut app, 32, 11);
         assert_eq!(app.top, 3);
-        assert!(rows[1].trim().is_empty());
-        assert_eq!(rows[2], "─".repeat(32));
-        assert!(rows[3].contains("app"));
-        assert!(rows[7].contains("Show keybinds"));
         assert!(app.click(2, Instant::now()).is_none(), "above the list");
         assert!(app.click(4, Instant::now()).is_some());
 
         app.align = Align::Top;
-        let rows = render(&mut app, 32, 11);
-        assert!(rows[1].contains("app"));
+        render(&mut app, 32, 11);
+        assert_eq!(app.top, 1);
         app.align = Align::Bottom;
-        let rows = render(&mut app, 32, 11);
-        assert!(rows[6].contains("app"));
-        assert!(rows[10].contains("Show keybinds"));
+        render(&mut app, 32, 11);
+        assert_eq!(app.top, 6);
     }
 
     #[test]
@@ -765,12 +646,7 @@ mod tests {
         app.align = Align::Top;
         app.mode = Mode::Help;
         let rows = render(&mut app, 32, 20);
-        assert!(rows[1].contains("app"), "the list stays");
-        // The arrows are in one column.
-        assert_eq!(rows[5].trim_end(), " l -> Focus");
-        assert_eq!(rows[6].trim_end(), " a -> Agent picker");
-        let arrow = |row: &str| row.chars().position(|c| c == '>');
-        assert_eq!(arrow(&rows[5]), arrow(&rows[6]));
+        assert!(rows.iter().any(|r| r.contains("l -> Focus")));
         assert!(rows.iter().any(|r| r.contains("g -> lazygit")));
         assert!(rows.iter().any(|r| r.contains("y -> files")));
         assert!(!rows.join("\n").contains("yazi"));

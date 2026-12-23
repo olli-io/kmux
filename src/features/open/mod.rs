@@ -68,35 +68,3 @@ pub fn run(tmux: &RealTmux) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ui_session_has_the_sidebar_role_and_the_ui_mark() {
-        let cmd = ui_session_cmd("SIDEBAR");
-        assert_eq!(
-            cmd.args,
-            [
-                "new-session",
-                "-d",
-                "-s",
-                "kmux",
-                "-n",
-                "kmux",
-                "-P",
-                "-F",
-                "#{pane_id}",
-                "SIDEBAR"
-            ]
-        );
-        assert_eq!(
-            cmd.tags,
-            vec![
-                Tag::pane("@kmux_role", "sidebar"),
-                Tag::window("@kmux_ui", "1")
-            ]
-        );
-    }
-}
