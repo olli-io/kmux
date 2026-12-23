@@ -40,7 +40,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   function reportActivity() {
-    return setStatus(isWorking() ? "working" : parentAborted ? "clear" : "done");
+    return setStatus(isWorking() ? "working" : parentAborted ? "paused" : "done");
   }
 
   function latestAssistantWasAborted(ctx: ExtensionContext) {
@@ -105,7 +105,7 @@ export default function (pi: ExtensionAPI) {
     const wasActive = sessionActive;
     sessionActive = false;
     if (wasActive && activeCount !== undefined) {
-      await setStatus(parentAborted ? "clear" : "done");
+      await setStatus(parentAborted ? "paused" : "done");
     }
     await writes;
   });

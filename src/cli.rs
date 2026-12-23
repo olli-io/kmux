@@ -58,7 +58,7 @@ pub enum Command {
     Pane { kind: Kind, dir: Option<PathBuf> },
     /// Report the agent status (for agent hooks)
     Status {
-        #[arg(value_parser = ["working", "waiting", "done", "clear"])]
+        #[arg(value_parser = ["working", "waiting", "done", "paused", "clear"])]
         state: String,
     },
     /// Install the agent hooks

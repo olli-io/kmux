@@ -29,6 +29,7 @@ fn parse_state(state: &str) -> Option<Option<Status>> {
         "working" => Some(Some(Status::Working)),
         "waiting" => Some(Some(Status::Waiting)),
         "done" => Some(Some(Status::Done)),
+        "paused" => Some(Some(Status::Paused)),
         CLEAR => Some(None),
         _ => None,
     }
@@ -282,6 +283,13 @@ mod tests {
         }
         let cmds = marks(&snap, &inbox, 500);
         assert_eq!(cmds[0].args, ["rename-window", "-t", "@ui", "kmux [1!]"]);
+    }
+
+    #[test]
+    fn the_states_of_the_status_command_are_known() {
+        assert_eq!(parse_state("paused"), Some(Some(Status::Paused)));
+        assert_eq!(parse_state("clear"), Some(None));
+        assert_eq!(parse_state("stopped"), None);
     }
 
     #[test]

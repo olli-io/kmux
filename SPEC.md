@@ -241,8 +241,8 @@ code.
 ### 5.3 Stop
 
 `x` in the sidebar kills the agent pane. It asks first only when the status
-is `working` or `waiting`: an agent that is `done` or has no status stops at
-once. Repair (section 4.4) does the rest.
+is `working` or `waiting`: an agent that is `done` or `paused` or has no status stops
+at once. Repair (section 4.4) does the rest.
 
 ### 5.4 Attach from a different terminal
 
@@ -315,7 +315,7 @@ Worker threads (file watcher, socket accept) only send messages to this thread
 - Path: `$XDG_RUNTIME_DIR/kmux/<instance>.sock`, mode `0600`.
 - Frame: 4-byte big-endian length, then JSON. Maximum 1 MiB. This is the
   workmux framing.
-- Each message has `"v": 5`. A daemon with a different version answers with
+- Each message has `"v": 6`. A daemon with a different version answers with
   `error` and `"restart": true`. The `v` of this answer is the version of the
   daemon, and the old side starts again:
   - The daemon is older: the client stops it and starts the installed one.
@@ -345,7 +345,7 @@ Snapshot:
 
 ```json
 {
-  "v": 5,
+  "v": 6,
   "rev": 42,
   "on_view": "claude:/home/u/git/app",
   "warnings": [],
@@ -392,6 +392,7 @@ result makes a new snapshot with no tmux call.
 | `working` | The agent processes | Agent hook |
 | `waiting` | The agent needs an answer | Agent hook |
 | `done` | The agent completed its turn | Agent hook |
+| `paused` | The user interrupted the turn | Agent hook |
 | none | No report yet | — |
 
 A `done` or `waiting` state is "seen" when `@kmux_seen` is later than
@@ -403,7 +404,7 @@ UI session has a client.
 An agent can run in a sandbox that blocks unix sockets. Thus the agent hook
 does not use the daemon socket or tmux. It writes a file:
 
-- Command: `kmux status <working|waiting|done|clear>`.
+- Command: `kmux status <working|waiting|done|paused|clear>`.
 - It reads `KMUX_AGENT` and `KMUX_STATUS_DIR`. If one of them is not set, it
   uses the pane file of an adopted agent (section 5.1.1). Without that file it
   does nothing and exits with 0.
@@ -434,9 +435,9 @@ workmux:
 | opencode: `permission.asked`, `question.asked` | `kmux status waiting` |
 | opencode: `permission.replied`, `question.replied`, `question.rejected` | `kmux status working` |
 | Stop | `kmux status done` |
-| Interrupt (Claude Code 2.1.335 or later) | `kmux status clear` |
+| Interrupt (Claude Code 2.1.335 or later), pi: a turn that was aborted | `kmux status paused` |
 
-`pi` has no `waiting` event.
+`pi` has no `waiting` event. opencode has no interrupt event.
 
 The subagent events of Claude Code have no hook, as they have in workmux.
 Claude Code makes its recap some minutes after a turn ends, and that ran a
@@ -457,8 +458,8 @@ the gruvbox material dark colours (medium contrast). The sidebar has
 the background `#141617`, the selected tile `#1d2021`.
 
 ```
-█   ▗  feat                12:05
-█  ▖▌  claude        +12 -3 * +5
+█      feat                12:05
+█  ▖▞  claude        +12 -3 * +5
 █  ▝   fix login             [T]
 ────────────────────────────────
 ```
@@ -467,23 +468,23 @@ The icon has the three lines of the tile. `sidebar.icons` selects the style:
 
 ```
 blocks (default), 2 columns
-done   waiting   working (4 frames; two blocks turn about the centre)
- ▗     ▗▖        ▗▖   ▖       ▗ 
-▖▌     ▘▞             ▖▝  ▌▐  ▘▗
-▝       ▘        ▝▘  ▝         ▘
+done   waiting   paused   working (4 frames; two blocks turn about the centre)
+       ▗▖                 ▗▖   ▖       ▗ 
+▖▞     ▝▘        ▌▐            ▖▝  ▌▐  ▘▗
+▝      ▝▘        ▘▝       ▝▘  ▝         ▘
 ```
 
 `braille` (3 columns) and `braille-narrow` (2 columns):
 
 ```
-        done   waiting   working (first frames; two arcs turn about the centre)
-braille ⠀⠀⢠    ⡠⠤⢄       ⠠⠤⠄  ⠀⠤⢄  ⠀⠠⢄  ⠀⠀⢄  ⠀⠀⢀  ⠀⠀⠀   10 frames
-        ⡀⢠⠃    ⠀⡠⠊       ⠀⠀⠀  ⠀⠀⠀  ⡀⠀⠈  ⡄⠀⠘  ⡆⠀⠸  ⡇⠀⢸
-        ⠑⠁⠀    ⠀⠂⠀       ⠐⠒⠂  ⠑⠒⠀  ⠑⠂⠀  ⠑⠀⠀  ⠁⠀⠀  ⠀⠀⠀
+        done   waiting   paused   working (first frames; two arcs turn about the centre)
+braille ⠀⠀⢠    ⡠⠤⢄       ⠀⠀⠀      ⠠⠤⠄  ⠀⠤⢄  ⠀⠠⢄  ⠀⠀⢄  ⠀⠀⢀  ⠀⠀⠀   10 frames
+        ⡀⢠⠃    ⠀⡠⠊       ⢸⠀⡇      ⠀⠀⠀  ⠀⠀⠀  ⡀⠀⠈  ⡄⠀⠘  ⡆⠀⠸  ⡇⠀⢸
+        ⠑⠁⠀    ⠀⠂⠀       ⠀⠀⠀      ⠐⠒⠂  ⠑⠒⠀  ⠑⠂⠀  ⠑⠀⠀  ⠁⠀⠀  ⠀⠀⠀
 
-narrow  ⠀⢠     ⡠⢄        ⠠⢄  ⠀⢄  ⠀⢀  ⠀⠀                    8 frames
-        ⡄⡇     ⠠⠊        ⠀⠀  ⡀⠈  ⡄⠘  ⡆⠸
-        ⠘⠀     ⠘⠀        ⠑⠂  ⠑⠀  ⠁⠀  ⠀⠀
+narrow  ⠀⢠     ⡠⢄        ⠀⠀       ⠠⢄  ⠀⢄  ⠀⢀  ⠀⠀                    8 frames
+        ⡄⡇     ⠠⠊        ⡇⢸       ⠀⠀  ⡀⠈  ⡄⠘  ⡆⠸
+        ⠘⠀     ⠘⠀        ⠀⠀       ⠑⠂  ⠑⠀  ⠁⠀  ⠀⠀
 ```
 
 `blocks` has an icon for an agent that has no status: a bar that is
@@ -501,7 +502,7 @@ One `working` frame takes 100 ms. The frames are in `src/features/sidebar/ui.rs`
 |---|---|
 | Background | `#141617`. The selected tile: `#1d2021`. |
 | Stripe | A full block (`█`), then two spaces. Colour by state, also on the selected tile. |
-| Icon | By state, as shown. `working` blue `#7daea3`, `waiting` red `#ea6962`, `done` green `#a9b665`, none: grey `#928374` (`blocks`: a bar, braille: empty). Dim when seen. |
+| Icon | By state, as shown. `working` blue `#7daea3`, `waiting` red `#ea6962`, `done` green `#a9b665`, `paused` purple `#d3869b`, none: grey `#928374` (`blocks`: a bar, braille: empty). Dim when seen. |
 | Line 1 | Worktree name, or project name. Bold for the agent on view, yellow on the selected tile. Right: time since the last status change (`m:ss`, `Nh`, `Nd`). |
 | Line 2 | Kind, then ` · ` and the sandbox if the agent has one (`claude · srt`). The worktree name on line 1 contains the project name. Right: git diff statistics. |
 | Line 3 | Pane title. Right: `[T]` when a terminal shows the home session of the agent. |
@@ -531,10 +532,10 @@ The spinner timer runs only while an agent is `working`.
 
 A mouse click on a tile is the same as `Enter`.
 
-The row below the last tile has the text `? -> Show keybinds`, at the
-left after one column of space: the key in yellow, the text in the color
-of an agent with no status (`#7c6f64`). `?` puts the list of the keys in
-the place of this row, in the same colors, with the arrows in one column.
+The row below the last tile has the text `? -> keybinds`, at the
+center: the key in yellow, the text in grey (`#928374`). `?` puts the list
+of the keys in the place of this row, in the same colors, at the left after
+one column of space, with the arrows in one column.
 The next key removes it.
 `sidebar.align` gives the vertical position of the list, with
 these rows: `top`, `middle` (the default) or `bottom`.

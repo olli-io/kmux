@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {
@@ -187,10 +187,10 @@ mod tests {
             focus: false,
         };
         let json = String::from_utf8(encode(&show).unwrap()).unwrap();
-        assert_eq!(json, r#"{"v":5,"type":"show","agent":"claude:/a"}"#);
+        assert_eq!(json, r#"{"v":6,"type":"show","agent":"claude:/a"}"#);
         assert_eq!(decode_request(json.as_bytes()).unwrap(), show);
         assert_eq!(
-            decode_request(br#"{"v":5,"type":"show","next":true}"#).unwrap(),
+            decode_request(br#"{"v":6,"type":"show","next":true}"#).unwrap(),
             Request::Show {
                 agent: None,
                 next: true,
@@ -199,7 +199,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decode_request(br#"{"v":5,"type":"subscribe"}"#).unwrap(),
+            decode_request(br#"{"v":6,"type":"subscribe"}"#).unwrap(),
             Request::Subscribe
         );
     }
@@ -207,8 +207,8 @@ mod tests {
     #[test]
     fn a_different_version_must_restart() {
         assert!(matches!(
-            decode_request(br#"{"v":6,"type":"notify"}"#),
-            Err(ProtoError::Version(6))
+            decode_request(br#"{"v":7,"type":"notify"}"#),
+            Err(ProtoError::Version(7))
         ));
         // The answer of the daemon of kmux with protocol 4.
         assert!(matches!(
@@ -230,7 +230,7 @@ mod tests {
         let json = String::from_utf8(encode(&msg).unwrap()).unwrap();
         assert_eq!(
             json,
-            r#"{"v":5,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false,"slot_terminal":false}"#
+            r#"{"v":6,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false,"slot_terminal":false}"#
         );
         assert_eq!(decode_response(json.as_bytes()).unwrap(), msg);
     }

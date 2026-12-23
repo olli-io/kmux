@@ -30,6 +30,7 @@ const SUCCESS: Color = theme::GREEN;
 const WARNING: Color = theme::YELLOW;
 const DANGER: Color = theme::RED;
 const ACCENT: Color = theme::PURPLE;
+const PAUSED: Color = theme::PURPLE;
 /// Stripe (1), space (2) and gap (2) on the left and a margin (1) on the right. The
 /// icon is between the stripe and the gap.
 const CHROME: usize = 6;
@@ -73,6 +74,7 @@ fn status_color(status: Option<Status>) -> Color {
         Some(Status::Working) => INFO,
         Some(Status::Waiting) => DANGER,
         Some(Status::Done) => SUCCESS,
+        Some(Status::Paused) => PAUSED,
         None => NO_STATUS,
     }
 }
@@ -86,6 +88,7 @@ pub struct Icons {
     width: usize,
     done: Icon,
     waiting: Icon,
+    paused: Icon,
     /// The frames of the animation.
     working: &'static [Icon],
     /// The frames of an agent that has no status.
@@ -101,6 +104,11 @@ const ICONS_3: Icons = Icons {
     width: 3,
     done: ["\u{2800}\u{2800}⢠", "⡀⢠⠃", "⠑⠁\u{2800}"],
     waiting: ["⡠⠤⢄", "\u{2800}⡠⠊", "\u{2800}⠂\u{2800}"],
+    paused: [
+        "\u{2800}\u{2800}\u{2800}",
+        "⢸\u{2800}⡇",
+        "\u{2800}\u{2800}\u{2800}",
+    ],
     working: &[
         ["⠠⠤⠄", "\u{2800}\u{2800}\u{2800}", "⠐⠒⠂"],
         ["\u{2800}⠤⢄", "\u{2800}\u{2800}\u{2800}", "⠑⠒\u{2800}"],
@@ -125,6 +133,7 @@ const ICONS_2: Icons = Icons {
     width: 2,
     done: ["\u{2800}⢠", "⡄⡇", "⠘\u{2800}"],
     waiting: ["⡠⢄", "⠠⠊", "⠘\u{2800}"],
+    paused: ["\u{2800}\u{2800}", "⡇⢸", "\u{2800}\u{2800}"],
     working: &[
         ["⠠⢄", "\u{2800}\u{2800}", "⠑⠂"],
         ["\u{2800}⢄", "⡀⠈", "⠑\u{2800}"],
@@ -141,8 +150,12 @@ const ICONS_2: Icons = Icons {
 
 const ICONS_BLOCKS: Icons = Icons {
     width: 2,
-    done: [" ▗", "▖▌", "▝ "],
-    waiting: ["▗▖", "▘▞", " ▘"],
+    // Quadrants only, three half rows.
+    done: ["  ", "▖▞", "▝ "],
+    // An exclamation mark: a gap is between the bar and the dot.
+    waiting: ["▗▖", "▝▘", "▝▘"],
+    // Three half rows, as `done`.
+    paused: ["  ", "▌▐", "▘▝"],
     working: &[
         ["▗▖", "  ", "▝▘"],
         [" ▖", "▖▝", "▝ "],
@@ -172,6 +185,7 @@ impl Icons {
             Some(Status::Working) => self.working[frame % self.working.len()],
             Some(Status::Waiting) => self.waiting,
             Some(Status::Done) => self.done,
+            Some(Status::Paused) => self.paused,
             None => self.none[frame / NONE_STEP % self.none.len()],
         }
     }
@@ -375,27 +389,34 @@ fn footer_lines(app: &App) -> Vec<Line<'static>> {
     lines
 }
 
-/// The rows below the list: the key of the help, or in the help mode each
-/// key with its action. The keys are yellow, the text has the color of an
-/// agent with no status. The rows are at the left, after one column of space.
+/// The rows below the list: the key of the help at the center, or in the
+/// help mode each key with its action. The keys are yellow, the text is
+/// dimmed. The rows of the help mode are at the left, after one column of
+/// space.
 fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
-    let mut entries: Vec<(String, String)> = Vec::new();
-    if !app.keys.contains_key(&'?') {
-        entries.push(("?".to_string(), "Show keybinds".to_string()));
+    let key_style = Style::default().fg(WARNING);
+    let text_style = Style::default().fg(DIMMED);
+    if app.mode != Mode::Help {
+        if app.keys.contains_key(&'?') {
+            return Vec::new();
+        }
+        let spans = vec![
+            Span::styled("?", key_style),
+            Span::styled(" -> keybinds", text_style),
+        ];
+        return vec![Line::from(spans).alignment(Alignment::Center)];
     }
-    if app.mode == Mode::Help {
-        entries = HELP
+    let mut entries: Vec<(String, String)> = HELP
+        .iter()
+        .filter(|(key, _)| !app.keys.keys().any(|c| c.to_string() == *key))
+        .map(|(keys, text)| (keys.to_string(), text.to_string()))
+        .collect();
+    // The keys of the config, each with its label or its command.
+    entries.extend(
+        app.keys
             .iter()
-            .filter(|(key, _)| !app.keys.keys().any(|c| c.to_string() == *key))
-            .map(|(keys, text)| (keys.to_string(), text.to_string()))
-            .collect();
-        // The keys of the config, each with its label or its command.
-        entries.extend(
-            app.keys
-                .iter()
-                .map(|(c, key)| (c.to_string(), key.text().to_string())),
-        );
-    }
+            .map(|(c, key)| (c.to_string(), key.text().to_string())),
+    );
     let key_width = entries
         .iter()
         .map(|(key, _)| key.width())
@@ -409,8 +430,8 @@ fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
             let key_pad = " ".repeat(key_width - key.width());
             let text = fit(&text, text_width);
             Line::from(vec![
-                Span::styled(format!(" {key_pad}{key}"), Style::default().fg(WARNING)),
-                Span::styled(format!(" -> {text}"), Style::default().fg(NO_STATUS)),
+                Span::styled(format!(" {key_pad}{key}"), key_style),
+                Span::styled(format!(" -> {text}"), text_style),
             ])
         })
         .collect()
@@ -554,6 +575,18 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_agent_has_the_pause_icon_in_purple() {
+        let agent = agent("app", Some(Status::Paused), 0);
+        let lines = tile(&agent, false, false, 32, &ICONS_BLOCKS, 0, 1000);
+        let icons: Vec<&str> = lines.iter().map(|l| l.spans[1].content.as_ref()).collect();
+        assert_eq!(icons, ["  ", "▌▐", "▘▝"]);
+        for line in &lines {
+            assert_eq!(line.spans[0].style.fg, Some(theme::PURPLE));
+            assert_eq!(line.spans[1].style.fg, Some(theme::PURPLE));
+        }
+    }
+
+    #[test]
     fn git_stats_drop_parts_that_do_not_fit() {
         let mut status = GitStatus {
             is_dirty: true,
@@ -650,7 +683,13 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("g -> lazygit")));
         assert!(rows.iter().any(|r| r.contains("y -> files")));
         assert!(!rows.join("\n").contains("yazi"));
-        assert!(!rows.join("\n").contains("Show keybinds"));
+        assert!(!rows.join("\n").contains("keybinds"));
+        // With no help, the key of the help is at the center.
+        app.mode = Mode::Normal;
+        let rows = render(&mut app, 32, 20);
+        let hint = format!("{}? -> keybinds", " ".repeat(10));
+        assert!(rows.iter().any(|r| r.trim_end() == hint), "{rows:?}");
+        app.mode = Mode::Help;
         // A configured key replaces the built-in key.
         app.keys.insert('l', app.keys[&'g'].clone());
         let text = render(&mut app, 32, 20).join("\n");

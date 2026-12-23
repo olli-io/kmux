@@ -33,7 +33,7 @@
   ],
   "Interrupt": [
     {
-      "hooks": [{ "type": "command", "command": "kmux status clear" }]
+      "hooks": [{ "type": "command", "command": "kmux status paused" }]
     }
   ]
 }

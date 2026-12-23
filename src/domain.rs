@@ -124,6 +124,8 @@ pub enum Status {
     Working,
     Waiting,
     Done,
+    /// The user interrupted the turn.
+    Paused,
 }
 
 impl Status {
@@ -132,6 +134,7 @@ impl Status {
             Status::Working => "working",
             Status::Waiting => "waiting",
             Status::Done => "done",
+            Status::Paused => "paused",
         }
     }
 }

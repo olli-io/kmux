@@ -80,7 +80,7 @@ default.
 | `kmux slot` | Make this terminal the slot. See [layout: kitty](docs/configuration.md#layout-kitty). |
 | `kmux ls` | List the agents: id, status, pane id and title. `--json` prints JSON. |
 | `kmux pane <kind> [dir]` | Print the tmux pane id of a running agent. |
-| `kmux status <state>` | Report a status: `working`, `waiting`, `done` or `clear`. The agent hooks use it. |
+| `kmux status <state>` | Report a status: `working`, `waiting`, `done`, `paused` or `clear`. The agent hooks use it. |
 | `kmux setup` | Install the agent hooks. `--check` only reports their state. |
 | `kmux daemon stop` | Stop the background process. The agents continue to run. |
 | `kmux daemon restart` | Stop the background process and start the installed one, if one runs. |
@@ -144,7 +144,8 @@ running agents. Type to filter. You can also type the path of a directory
 | `working` | The agent processes a prompt |
 | `waiting` | The agent needs an answer from you |
 | `done` | The agent completed its turn |
-| none | No report yet, or the turn was interrupted |
+| `paused` | You interrupted the turn |
+| none | No report yet |
 
 The status comes from hooks in the agent CLIs. `kmux setup` installs them for
 each CLI whose config directory exists:

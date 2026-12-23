@@ -323,7 +323,7 @@ impl Env {
 
     pub fn hide(&self) {
         let mut wire = self.connect();
-        wire.send(r#"{"v":5,"type":"hide"}"#);
+        wire.send(r#"{"v":6,"type":"hide"}"#);
         assert_eq!(wire.recv()["type"], "ok");
     }
 
@@ -414,7 +414,7 @@ impl Env {
     /// Subscribe and return the connection and the first snapshot.
     pub fn subscribe(&self) -> (Wire, serde_json::Value) {
         let mut wire = self.connect();
-        wire.send(r#"{"v":5,"type":"subscribe"}"#);
+        wire.send(r#"{"v":6,"type":"subscribe"}"#);
         let first = wire.recv();
         assert_eq!(first["type"], "snapshot");
         (wire, first)

@@ -525,6 +525,7 @@ fn row_line(row: &Row, now: u64) -> Line<'static> {
                 Some(Status::Working) => theme::BLUE,
                 Some(Status::Waiting) => DANGER,
                 Some(Status::Done) => theme::GREEN,
+                Some(Status::Paused) => theme::PURPLE,
                 None => DIM,
             };
             let mut stats = vec![age(agent.status_ts, now), agent.kind_text()];
