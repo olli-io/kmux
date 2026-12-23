@@ -10,7 +10,7 @@ use crate::tmux::{Snapshot, TmuxCmd, options};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 /// The status value of a file that reports no status.
@@ -40,6 +40,27 @@ pub fn make_private_dir(dir: &Path) -> std::io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)
+}
+
+/// Write a file with a temporary file in the same directory and a rename.
+/// Without `mode`, the umask gives the mode of the file.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // The watcher ignores this name: it does not end in `.json`.
+    let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode.unwrap_or(0o666))
+        .open(&tmp)?;
+    if let Some(mode) = mode {
+        // `open` applies the umask to the mode.
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&tmp, path)
 }
 
 /// `kmux status <state>`: for agent hooks. It uses no socket and no tmux,
@@ -74,8 +95,8 @@ fn adopted_command(state: &str) -> Result<()> {
     write_status(&dir, &id, state, now_secs())
 }
 
-/// Write the status file with a temporary file and a rename. A report of the
-/// same state does not change the file, thus `ts` is the time of the change.
+/// Write the status file. A report of the same state does not change the
+/// file, thus `ts` is the time of the change.
 pub fn write_status(dir: &Path, id: &AgentId, state: &str, ts: u64) -> Result<()> {
     anyhow::ensure!(parse_state(state).is_some(), "unknown status '{state}'");
     make_private_dir(dir).with_context(|| format!("cannot make {}", dir.display()))?;
@@ -92,17 +113,8 @@ pub fn write_status(dir: &Path, id: &AgentId, state: &str, ts: u64) -> Result<()
         status: state.to_string(),
         ts,
     };
-    let tmp = dir.join(format!(".tmp-{}-{}", std::process::id(), id.file_stem()));
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .with_context(|| format!("cannot write {}", tmp.display()))?;
-    out.write_all(&serde_json::to_vec(&file)?)?;
-    drop(out);
-    std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
+    write_atomic(&path, &serde_json::to_vec(&file)?, Some(0o600))
+        .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(())
 }
 

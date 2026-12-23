@@ -1,7 +1,7 @@
 //! Claude Code: merge the hooks into `settings.json`. Ported from workmux
 //! `src/agent_setup/claude.rs` (MIT, workmux contributors).
 
-use super::{State, hooks, write_atomic};
+use super::{State, hooks, write_config};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -61,7 +61,7 @@ pub fn install(dir: &Path) -> Result<String> {
     // A hook of an older kmux can report a wrong state.
     hooks::remove_stale_hook_commands(&mut settings, &required);
     hooks::merge_missing_hook_commands(&mut settings, &required)?;
-    write_atomic(&path, &(serde_json::to_string_pretty(&settings)? + "\n"))?;
+    write_config(&path, &(serde_json::to_string_pretty(&settings)? + "\n"))?;
     Ok(format!("installed the hooks in {}", path.display()))
 }
 

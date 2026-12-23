@@ -7,6 +7,7 @@
 //! pane that gives the agent id: `<status dir>/panes/<pane number>`.
 
 use crate::domain::{AgentId, Kind, marker};
+use crate::features::status;
 use crate::tmux::{Snapshot, TmuxCmd, options};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -125,7 +126,7 @@ pub fn panes_dir(status_dir: &Path) -> PathBuf {
 /// Make the files of `<status dir>/panes` equal to the map.
 pub fn write_pane_map(status_dir: &Path, map: &PaneMap) -> std::io::Result<()> {
     let dir = panes_dir(status_dir);
-    crate::features::status::make_private_dir(&dir)?;
+    status::make_private_dir(&dir)?;
     for entry in std::fs::read_dir(&dir)?.flatten() {
         if !map.contains_key(entry.file_name().to_string_lossy().as_ref()) {
             let _ = std::fs::remove_file(entry.path());
@@ -136,9 +137,7 @@ pub fn write_pane_map(status_dir: &Path, map: &PaneMap) -> std::io::Result<()> {
         if std::fs::read_to_string(&path).is_ok_and(|old| old == *id) {
             continue;
         }
-        let tmp = dir.join(format!(".tmp-{number}"));
-        std::fs::write(&tmp, id)?;
-        std::fs::rename(&tmp, &path)?;
+        status::write_atomic(&path, id.as_bytes(), Some(0o600))?;
     }
     Ok(())
 }
