@@ -111,7 +111,7 @@ pub enum IconStyle {
     BrailleNarrow,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Agents {
     pub claude: AgentConfig,
@@ -119,13 +119,12 @@ pub struct Agents {
     pub pi: AgentConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentConfig {
-    /// The command of a bare agent.
-    pub command: String,
+    /// The command of a bare agent. `Config::command` has the defaults.
+    pub command: Option<String>,
     /// The command of a sandboxed agent. The sandbox wrapper is part of it.
-    #[serde(default)]
     pub sandbox_command: Option<String>,
 }
 
@@ -149,20 +148,6 @@ impl Default for Sidebar {
             icons: IconStyle::default(),
             align: Align::default(),
             keys: BTreeMap::new(),
-        }
-    }
-}
-
-impl Default for Agents {
-    fn default() -> Self {
-        let agent = |command: &str| AgentConfig {
-            command: command.to_string(),
-            sandbox_command: None,
-        };
-        Agents {
-            claude: agent("claude --continue || claude"),
-            opencode: agent("opencode --continue || opencode"),
-            pi: agent("pi"),
         }
     }
 }
@@ -202,9 +187,6 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        if text.trim().is_empty() {
-            return Ok(Config::default());
-        }
         let config: Config = serde_yaml::from_str(text)?;
         anyhow::ensure!(
             config.sidebar.width >= 10,
@@ -231,7 +213,12 @@ impl Config {
 
     /// The command of a bare agent.
     pub fn command(&self, kind: Kind) -> &str {
-        &self.agent(kind).command
+        let default = match kind {
+            Kind::Claude => "claude --continue || claude",
+            Kind::Opencode => "opencode --continue || opencode",
+            Kind::Pi => "pi",
+        };
+        self.agent(kind).command.as_deref().unwrap_or(default)
     }
 
     /// The command of a sandboxed agent, if the config has one.
@@ -321,6 +308,21 @@ mod tests {
             config.command(Kind::Opencode),
             "opencode --continue || opencode"
         );
+    }
+
+    #[test]
+    fn an_agent_with_no_command_has_the_default_command() {
+        let config =
+            Config::parse("agents:\n  claude:\n    sandbox_command: \"srt claude\"\n").unwrap();
+        assert_eq!(config.command(Kind::Claude), "claude --continue || claude");
+        assert_eq!(config.sandbox_command(Kind::Claude), Some("srt claude"));
+    }
+
+    #[test]
+    fn a_file_with_no_keys_gives_the_defaults() {
+        for text in ["", "\n  \n", "# sidebar:\n"] {
+            assert_eq!(Config::parse(text).unwrap().sidebar.width, 56, "{text:?}");
+        }
     }
 
     #[test]
