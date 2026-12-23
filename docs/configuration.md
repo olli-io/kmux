@@ -1,132 +1,146 @@
 # Configuration
 
-kmux reads the default `config.yaml` shipped beside the binary, then overlays
-`~/.config/kmux/config.yaml` on top. Create your own with only the keys you want
-to change.
+kmux reads `$XDG_CONFIG_HOME/kmux/config.yaml`, or `~/.config/kmux/config.yaml`
+if `XDG_CONFIG_HOME` is not set. The file is optional. Write only the keys that
+you want to change; all other keys keep their defaults.
+
+An unknown key or an incorrect value is an error. `kmux`, `kmux new` and
+`kmux pick` then print the error and stop.
+
+## Example
 
 ```yaml
-# Extra project folders for the Projects panel (added to ~/git discovery).
-# Paths may use ~ and $ENV; main worktree, linked worktree, or a subdir of one.
-projects:
+layout: tmux
+
+sidebar:
+  width: 48
+  icons: braille
+  align: top
+  keys:
+    o: xdg-open "$KMUX_DIR"
+    e:
+      command: code "$KMUX_DIR"
+      label: editor
+
+status_dir: /tmp/kmux-$UID/status
+
+project_roots:
   - ~/git
   - ~/work
 
-# Kill an agent whose pane sits unchanged this long. Go duration; off disables.
-idle_timeout: 2h
+sandbox_name: srt
 
-customCommands:
-  - key: e
-    title: Editor      # shown in the Keys footer / tab title
-    cmd: $EDITOR {dir}
-  - key: g
-    title: Lazygit
-    cmd: lazygit
-
-keybindings:
-  killAgent: D         # remap an action's key (defaults live in the binary)
-
-# Run every agent inside srt (anthropic-ai/sandbox-runtime). Off by default.
-sandbox:
-  command: srt                                  # off / none / empty disables
-  settings: ~/.srt/settings.json                # empty = srt's own default
-  config_settings: ~/.srt/settings-config.json  # for config sessions (default)
+agents:
+  claude:
+    command: claude --continue || claude
+    sandbox_command: srt -c 'claude --continue || claude'
+  opencode:
+    command: opencode
+  pi:
+    command: pi
 ```
 
-## How layers combine
+## Keys
 
-| Key              | Merge                                                              |
-| ---------------- | ----------------------------------------------------------------- |
-| `projects`       | concatenated (entries already under `~/git` are deduplicated)      |
-| `idle_timeout`   | your value wins                                                    |
-| `customCommands` | merged by `key` — override, add, or remove with empty `cmd:`       |
-| `keybindings`    | override individual actions                                        |
-| `sandbox`        | each non-empty field of yours wins                                 |
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `layout` | `tmux` or `kitty` | `tmux` | Where the slot is: a tmux pane or a [kitty split](#layout-kitty) |
+| `sidebar.width` | number, 10 or more | `56` | Width of the sidebar in columns |
+| `sidebar.icons` | `blocks`, `braille` or `braille-narrow` | `blocks` | Style of the status icons |
+| `sidebar.align` | `top`, `middle` or `bottom` | `middle` | Vertical position of the agent list |
+| `sidebar.keys` | map | empty | Your own [sidebar keys](#sidebarkeys) |
+| `status_dir` | path | `/tmp/kmux-$UID/status` | Directory for the status files |
+| `project_roots` | list of paths | `[~/git]` | The picker lists the directories directly below each root, but not hidden ones |
+| `sandbox_name` | text | `srt` | Name that the sidebar shows for an agent started with `sandbox_command` |
+| `agents.<kind>.command` | shell command | see below | Starts the agent |
+| `agents.<kind>.sandbox_command` | shell command | none | Starts the agent in a [sandbox](#sandbox) |
 
-## sandbox
+`<kind>` is `claude`, `opencode` or `pi`. The default commands are:
 
-With `sandbox.command` set, kmux launches each agent as
-`srt [-s <settings>] -c '<agent> --continue || <agent>'`. The tmux server stays
-outside the sandbox; only the agent runs inside it.
+| Kind | `command` |
+| --- | --- |
+| `claude` | `claude --continue \|\| claude` |
+| `opencode` | `opencode --continue \|\| opencode` |
+| `pi` | `pi` |
 
-- Agents skip their own permission prompts (claude `--dangerously-skip-permissions`,
-  opencode `--auto`), because srt is the security boundary. pi has no prompts.
-- pi runs as bare `pi` instead of `pi-sandbox`: its podman container cannot run
-  inside srt.
-- A **config session** is an agent launched in `~/.config` (or below it), for
-  example with `kmux --config --agent claude`. It uses `config_settings`, which
-  should allow writes to `~/.config`. If that file is missing, kmux uses the
-  normal `settings` instead.
-- If srt is not installed, the agent session exits at once. kmux never falls back
-  to an unsandboxed agent.
+In `status_dir` and `project_roots`, kmux replaces `~` at the start of the path
+and `$UID`. It does not replace other variables.
 
-## customCommands
+`project_roots` replaces the default list. Include `~/git` if you want to keep
+it.
 
-Bind a key to a shell command (run via `sh -c`, cwd = the selected row's folder).
+## Sandbox
+
+kmux has no sandbox of its own. Put the full command, with the sandbox program,
+in `sandbox_command`:
 
 ```yaml
-customCommands:
-  - key: e
-    panel: both        # sessions | projects | both   (default: both)
-    target: tab        # tab | window | detach        (default: tab)
-    title: Editor
-    cmd: $EDITOR {dir}
-  - key: z
-    target: detach     # GUI editors that fork and return
-    cmd: zed {dir}
-  - key: g
-    cmd: ""            # remove an inherited binding
+agents:
+  claude:
+    sandbox_command: srt -c 'claude --continue || claude'
 ```
 
-`target:` — `tab` or `window` (terminal apps; both open a new tmux window),
-`detach` (background, no tmux window).
+- `kmux new claude --sandbox` uses `sandbox_command`. It is an error if the
+  config has none for that kind.
+- `kmux new claude` always uses `command`.
+- The picker uses `sandbox_command` if there is one. `Shift+Enter` or `Ctrl+b`
+  uses `command`.
 
-`cmd:` placeholders (shell-escaped, empty when not applicable):
+The sandbox must permit writes to `status_dir`. If not, the sidebar shows no
+status for the agent.
 
-| Placeholder      | Expands to                                            |
-| ---------------- | ----------------------------------------------------- |
-| `{dir}`          | working directory of the row (also the command's cwd) |
-| `{project}`      | project name (e.g. `kmux`)                            |
-| `{worktree}`     | linked-worktree name, empty on the main worktree      |
-| `{project_root}` | the project's main-worktree path                      |
-| `{tmux_session}` | agent name (`[kmux][CC]<path>[@<worktree>]`)          |
+## sidebar.keys
+
+Each entry is one character and a shell command. The long form adds a label for
+the list that `?` shows. Without a label, the list shows the command.
 
 ```yaml
-cmd: gh repo view --web -R {project}
+sidebar:
+  keys:
+    o: xdg-open "$KMUX_DIR"
+    e:
+      command: code "$KMUX_DIR"
+      label: editor
 ```
 
-## keybindings
+- The command runs in `sh`, in the directory of the selected agent. If no agent
+  is selected, it does not run.
+- `KMUX_DIR` is the directory of the agent. `KMUX_PANE` is its tmux pane id.
+- The command has no terminal: its input and output go to `/dev/null`. A
+  terminal program must open a window of its own.
+- If the command fails, the sidebar shows a message.
+- Your key replaces a built-in key with the same character.
 
-Remap any action; list only what you change. The block below shows every action
-with its default — uncomment a line to override it. Special key names: `enter`,
-`up`, `down`, `left`, `right`, `space`, `tab`, `esc`.
+## layout: kitty
 
-```yaml
-keybindings:
-  prevItem:               k       # move cursor up
-  nextItem:               j       # move cursor down
-  prevItemAlt:            up      # move cursor up (alias)
-  nextItemAlt:            down    # move cursor down (alias)
-  prevPanel:              h       # cycle panel focus
-  nextPanel:              l       # cycle panel focus
-  prevPanelAlt:           left    # cycle panel focus (alias)
-  nextPanelAlt:           right   # cycle panel focus (alias)
-  createOrAttachAgent:    enter   # open/attach selection; toggle a folder header
-  attachAgent:            a       # move the agent's pane into the grid
-  detachAgent:            d       # detach the agent's pane (tmux keeps running)
-  killAgent:              x       # kill the agent's tmux session
-  fullscreenAgent:        f       # zoom the agent to full window size
-  createOrFocusClaude:    c       # launch/focus Claude for the project
-  createOrFocusOpencode:  o       # launch/focus OpenCode for the project
-  createOrFocusPi:        p       # launch/focus Pi for the project
-  launchKmuxInProject:    t       # open the project in a new kmux tab
-  refreshProjects:        r       # force a full git-status rescan of all projects
-  quit:                   q       # quit kmux
+With `layout: kitty`, `kmux` opens the slot as a kitty split to the right of the
+sidebar, not as a tmux pane. The agent pane then stays in its home session, so a
+second terminal on that session also shows the agent.
+
+kitty needs these settings in `kitty.conf`:
+
+- `allow_remote_control`
+- the `splits` layout in `enabled_layouts`
+- `listen_on`, so that `Enter` in the sidebar can move the focus to the split
+
+Run `kmux` in a kitty window that is not in tmux. In other terminals, and in
+tmux, `kmux` uses the tmux layout.
+
+To make the same layout in a different terminal, run `kmux` in one split and
+`kmux slot` in the other. In that case, `Enter` in the sidebar shows the agent
+but does not move the focus. `q` stops `kmux slot` when it shows no agent;
+`Ctrl+c` stops it also when it shows the picker.
+
+## Apply a change
+
+`kmux new` and `kmux pick` read the config each time. The daemon, the sidebar
+and the slot read it when they start. To start them again, run this in the kmux
+checkout:
+
+```sh
+kmux daemon stop
+./install.sh
+kmux
 ```
 
-`1` (Projects), `2` (Sessions), and `ctrl+c` (quit) are fixed and can't be
-rebound. `h`/`l` and the arrows **cycle panel focus**; toggle a folder with
-`enter` on its header.
-
-If a key binds to more than one action (two keybindings, or a `customCommands`
-key colliding with a navigation key), the Keys panel lists the conflict; the
-first action in the table above wins.
+The agents continue to run.
