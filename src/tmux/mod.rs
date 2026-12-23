@@ -49,6 +49,13 @@ fn default_socket() -> PathBuf {
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
+    default_socket_in(&base)
+}
+
+fn default_socket_in(base: &Path) -> PathBuf {
+    // As tmux does. If not, this path and the path in `$TMUX` can be
+    // different, and one server gets two daemons.
+    let base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
     let dir = base.join(format!("tmux-{}", nix::unistd::getuid()));
     // With `-S`, tmux does not make this directory. If this fails, tmux
     // reports the path.
@@ -124,6 +131,30 @@ impl Tmux for RealTmux {
         } else {
             Err(TmuxError::Failed(stderr))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_socket_has_no_symlink_in_its_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap().join("real");
+        let link = tmp.path().join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let socket = default_socket_in(&link);
+        assert_eq!(socket, default_socket_in(&real));
+        assert!(socket.starts_with(&real));
+        assert!(socket.parent().unwrap().is_dir());
+    }
+
+    #[test]
+    fn a_base_directory_that_does_not_exist_stays_as_it_is() {
+        let base = Path::new("/nonexistent/kmux");
+        assert!(default_socket_in(base).starts_with(base));
     }
 }
 
