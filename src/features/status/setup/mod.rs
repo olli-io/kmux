@@ -65,14 +65,27 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
     write().with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// The state of a file that must be equal to the bundled source.
-fn check_file(path: &Path, source: &str) -> Result<State> {
+/// The state of a plugin file in the config directory `dir`. It must be equal
+/// to the bundled source.
+fn check_plugin(dir: &Path, path: &Path, source: &str) -> Result<State> {
+    if !dir.is_dir() {
+        return Ok(State::NotFound);
+    }
     match std::fs::read_to_string(path) {
         Ok(content) if content == source => Ok(State::Installed),
         Ok(_) => Ok(State::UpdateAvailable),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::NotInstalled),
         Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
     }
+}
+
+/// `what` and `agent` are for the message to the user.
+fn install_plugin(path: &Path, source: &str, what: &str, agent: &str) -> Result<String> {
+    write_atomic(path, source)?;
+    Ok(format!(
+        "installed the {what} {}. Start {agent} again to use it.",
+        path.display()
+    ))
 }
 
 type Check = fn(&Path) -> Result<State>;

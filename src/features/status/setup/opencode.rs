@@ -2,7 +2,7 @@
 //! `src/agent_setup/opencode.rs` (MIT, workmux contributors). The plugin
 //! layout of OpenCode 2 is not ported.
 
-use super::{State, check_file, write_atomic};
+use super::{State, check_plugin, install_plugin};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -25,19 +25,11 @@ fn plugin_path(dir: &Path) -> PathBuf {
 }
 
 pub fn check(dir: &Path) -> Result<State> {
-    if !dir.is_dir() {
-        return Ok(State::NotFound);
-    }
-    check_file(&plugin_path(dir), PLUGIN_SOURCE)
+    check_plugin(dir, &plugin_path(dir), PLUGIN_SOURCE)
 }
 
 pub fn install(dir: &Path) -> Result<String> {
-    let path = plugin_path(dir);
-    write_atomic(&path, PLUGIN_SOURCE)?;
-    Ok(format!(
-        "installed the plugin {}. Start OpenCode again to use it.",
-        path.display()
-    ))
+    install_plugin(&plugin_path(dir), PLUGIN_SOURCE, "plugin", "OpenCode")
 }
 
 #[cfg(test)]

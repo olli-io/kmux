@@ -420,8 +420,7 @@ impl Daemon {
                 self.write(id, &response);
                 return Ok(Flow::Continue);
             }
-            // The main loop handles `notify`: it only marks a pass as pending.
-            Request::Notify => Ok(()),
+            Request::Notify => unreachable!("the main loop handles `notify`"),
             Request::Shutdown => {
                 self.reply(id, Ok(()));
                 return Ok(Flow::Stop);

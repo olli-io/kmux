@@ -2,7 +2,7 @@
 //! `src/agent_setup/pi.rs` (MIT, workmux contributors). pi has no `waiting`
 //! event.
 
-use super::{State, check_file, write_atomic};
+use super::{State, check_plugin, install_plugin};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -21,19 +21,11 @@ fn extension_path(dir: &Path) -> PathBuf {
 }
 
 pub fn check(dir: &Path) -> Result<State> {
-    if !dir.is_dir() {
-        return Ok(State::NotFound);
-    }
-    check_file(&extension_path(dir), EXTENSION_SOURCE)
+    check_plugin(dir, &extension_path(dir), EXTENSION_SOURCE)
 }
 
 pub fn install(dir: &Path) -> Result<String> {
-    let path = extension_path(dir);
-    write_atomic(&path, EXTENSION_SOURCE)?;
-    Ok(format!(
-        "installed the extension {}. Start pi again to use it.",
-        path.display()
-    ))
+    install_plugin(&extension_path(dir), EXTENSION_SOURCE, "extension", "pi")
 }
 
 #[cfg(test)]
