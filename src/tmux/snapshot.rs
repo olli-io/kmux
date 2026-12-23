@@ -18,6 +18,8 @@ pub struct Pane {
     /// The other sessions that have the window of this pane.
     pub other_sessions: Vec<String>,
     pub session_name: String,
+    /// The session is or was the home session of an agent.
+    pub home: bool,
     /// The start directory of the session.
     pub session_path: String,
     pub window_id: String,
@@ -214,6 +216,7 @@ fn pane_format() -> String {
         &format!("#{{{}}}", options::ROLE),
         &format!("#{{{}}}", options::SEEN),
         &format!("#{{{}}}", options::UI),
+        &format!("#{{{}}}", options::HOME),
         &format!("#{{{}}}", options::WORKMUX_ROLE),
         &format!("#{{{}}}", options::SANDBOX),
         "#{pane_title}",
@@ -230,7 +233,7 @@ fn client_format() -> String {
 pub fn parse(output: &str) -> Snapshot {
     let mut snapshot = Snapshot::default();
     for line in output.lines() {
-        let fields: Vec<&str> = line.splitn(21, SEP).collect();
+        let fields: Vec<&str> = line.splitn(22, SEP).collect();
         match fields.as_slice() {
             [
                 "P",
@@ -251,6 +254,7 @@ pub fn parse(output: &str) -> Snapshot {
                 role,
                 seen,
                 ui,
+                home,
                 workmux_role,
                 sandbox,
                 title,
@@ -265,6 +269,7 @@ pub fn parse(output: &str) -> Snapshot {
                     session_id: session_id.to_string(),
                     other_sessions: Vec::new(),
                     session_name: session_name.to_string(),
+                    home: *home == "1",
                     session_path: session_path.to_string(),
                     window_id: window_id.to_string(),
                     window_name: window_name.to_string(),
@@ -330,6 +335,7 @@ pub mod fixture {
             session_id: session.to_string(),
             other_sessions: Vec::new(),
             session_name: format!("name-{session}"),
+            home: false,
             session_path: String::new(),
             window_id: window.to_string(),
             window_name: "w".to_string(),
@@ -412,9 +418,9 @@ mod tests {
     fn parses_panes_and_clients() {
         let s = SEP;
         let out = format!(
-            "P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%1{s}32{s}50{s}0{s}1{s}{s}sidebar{s}{s}1{s}{s}{s}host\n\
-             P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%5{s}167{s}50{s}0{s}0{s}claude:/home/u/app{s}{s}17{s}1{s}{s}srt{s}fix{s}login\n\
-             P{s}$2{s}app{s}/home/u{s}@2{s}w{s}167{s}50{s}manual{s}%2{s}167{s}50{s}0{s}1{s}{s}slot{s}{s}{s}{s}{s}host\n\
+            "P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%1{s}32{s}50{s}0{s}1{s}{s}sidebar{s}{s}1{s}{s}{s}{s}host\n\
+             P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%5{s}167{s}50{s}0{s}0{s}claude:/home/u/app{s}{s}17{s}1{s}{s}{s}srt{s}fix{s}login\n\
+             P{s}$2{s}app{s}/home/u{s}@2{s}w{s}167{s}50{s}manual{s}%2{s}167{s}50{s}0{s}1{s}{s}slot{s}{s}{s}1{s}{s}{s}host\n\
              C{s}/dev/pts/3{s}/dev/pts/3{s}$1\n\
              C{s}/dev/pts/4{s}/dev/pts/4{s}$2\n\
              O{s}$3 $9\n\
@@ -440,6 +446,7 @@ mod tests {
         let stand_in = snap.stand_in().unwrap();
         assert_eq!(stand_in.id, "%2");
         assert!(stand_in.window_manual);
+        assert!(stand_in.home && !on_view.home);
         assert_eq!(snap.home_session(on_view), "$2");
         assert_eq!(snap.external_clients("$2"), 1);
         assert_eq!(snap.session_clients("$1"), 1);
@@ -461,7 +468,7 @@ mod tests {
         let s = SEP;
         let row = |session: &str, id: &str, role: &str| {
             format!(
-                "P{s}{session}{s}n{s}/{s}@1{s}kmux{s}200{s}50{s}latest{s}{id}{s}32{s}50{s}0{s}1{s}{s}{role}{s}{s}1{s}{s}{s}host\n"
+                "P{s}{session}{s}n{s}/{s}@1{s}kmux{s}200{s}50{s}latest{s}{id}{s}32{s}50{s}0{s}1{s}{s}{role}{s}{s}1{s}{s}{s}{s}host\n"
             )
         };
         let snap = parse(

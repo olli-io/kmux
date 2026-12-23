@@ -6,8 +6,8 @@ use std::path::Path;
 /// An option that `apply` sets on a pane that a command made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-    /// Set the option on the window of the new pane, not on the pane.
-    pub window: bool,
+    /// The `set-option` flag: `-p` or `-w`. `None`: the session of the pane.
+    pub scope: Option<&'static str>,
     pub name: &'static str,
     pub value: String,
 }
@@ -15,7 +15,7 @@ pub struct Tag {
 impl Tag {
     pub fn pane(name: &'static str, value: impl Into<String>) -> Self {
         Tag {
-            window: false,
+            scope: Some("-p"),
             name,
             value: value.into(),
         }
@@ -23,7 +23,15 @@ impl Tag {
 
     pub fn window(name: &'static str, value: impl Into<String>) -> Self {
         Tag {
-            window: true,
+            scope: Some("-w"),
+            name,
+            value: value.into(),
+        }
+    }
+
+    pub fn session(name: &'static str, value: impl Into<String>) -> Self {
+        Tag {
+            scope: None,
             name,
             value: value.into(),
         }
@@ -133,8 +141,10 @@ pub fn apply(tmux: &dyn Tmux, cmds: &[TmuxCmd]) -> Result<Vec<String>, TmuxError
             .tags
             .iter()
             .map(|tag| {
-                let scope = if tag.window { "-w" } else { "-p" };
-                TmuxCmd::new(["set-option", scope, "-t", &pane, tag.name, &tag.value])
+                let mut args = vec!["set-option"];
+                args.extend(tag.scope);
+                args.extend(["-t", &pane, tag.name, &tag.value]);
+                TmuxCmd::new(args)
             })
             .collect();
         run(tmux, &set)?;

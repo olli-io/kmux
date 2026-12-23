@@ -63,6 +63,7 @@ pub fn new_session_cmd(
         Tag::pane(options::AGENT, id.as_str()),
         Tag::pane(options::KIND, kind.as_str()),
         Tag::pane(options::DIR, dir.clone()),
+        Tag::session(options::HOME, "1"),
     ];
     if sandbox {
         tags.push(Tag::pane(options::SANDBOX, config.sandbox_name.clone()));
@@ -250,6 +251,7 @@ mod tests {
                 Tag::pane(options::AGENT, format!("pi:{dir}")),
                 Tag::pane(options::KIND, "pi"),
                 Tag::pane(options::DIR, dir),
+                Tag::session(options::HOME, "1"),
             ]
         );
     }

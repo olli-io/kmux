@@ -8,6 +8,9 @@ pub const SEEN: &str = "@kmux_seen";
 /// The sandbox of the agent, for example `srt`. Absent: no sandbox.
 pub const SANDBOX: &str = "@kmux_sandbox";
 pub const UI: &str = "@kmux_ui";
+/// `1` on a session that kmux made for an agent, or that had one: the panes
+/// that the user opens in it are not agents.
+pub const HOME: &str = "@kmux_home";
 
 pub const ROLE_SIDEBAR: &str = "sidebar";
 pub const ROLE_SLOT: &str = "slot";

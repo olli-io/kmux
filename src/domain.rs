@@ -305,7 +305,7 @@ pub fn tilde(path: &Path) -> String {
 }
 
 /// The mark of the agent kind in a session name, as in `~/.local/bin/agents`.
-fn marker(kind: Kind) -> &'static str {
+pub fn marker(kind: Kind) -> &'static str {
     match kind {
         Kind::Claude => "[CC]",
         Kind::Opencode => "[OC]",

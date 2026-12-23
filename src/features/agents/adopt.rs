@@ -6,21 +6,16 @@
 //! knows only `TMUX_PANE`, thus the daemon also keeps a file for each agent
 //! pane that gives the agent id: `<status dir>/panes/<pane number>`.
 
-use crate::domain::{AgentId, Kind};
+use crate::domain::{AgentId, Kind, marker};
 use crate::tmux::{Snapshot, TmuxCmd, options};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The kind from the marker at the start of a session name.
 fn kind_of(session_name: &str) -> Option<Kind> {
-    [
-        ("[CC]", Kind::Claude),
-        ("[OC]", Kind::Opencode),
-        ("[PI]", Kind::Pi),
-    ]
-    .into_iter()
-    .find(|(marker, _)| session_name.starts_with(marker))
-    .map(|(_, kind)| kind)
+    Kind::ALL
+        .into_iter()
+        .find(|kind| session_name.starts_with(marker(*kind)))
 }
 
 /// The sandbox of `agents`.
@@ -33,9 +28,14 @@ fn sandboxed(session_name: &str) -> bool {
         .is_some_and(|rest| rest.starts_with("[*]"))
 }
 
+fn mark_home(session_id: &str) -> TmuxCmd {
+    TmuxCmd::new(["set-option", "-t", session_id, options::HOME, "1"])
+}
+
 /// The commands that make an agent of the first plain pane of each session
-/// that has the name of an `agents` session. Pure: the result is empty when
-/// there is nothing to adopt.
+/// that has the name of an `agents` session. A session is adopted one time:
+/// after its agent stops, a pane that is left is a shell of the user. Pure:
+/// the result is empty when there is nothing to adopt.
 pub fn cmds(snap: &Snapshot) -> Vec<TmuxCmd> {
     let mut used: HashSet<AgentId> = snap.panes.iter().filter_map(|p| p.agent.clone()).collect();
     // A session that has an agent pane already is complete.
@@ -47,12 +47,20 @@ pub fn cmds(snap: &Snapshot) -> Vec<TmuxCmd> {
         .map(|p| p.session_id.as_str())
         .collect();
     let mut cmds = Vec::new();
+    // `agents` can set the pane options itself.
+    let mut marked = HashSet::new();
+    for pane in snap.agents().filter(|p| !p.ui && !p.home) {
+        if kind_of(&pane.session_name).is_some() && marked.insert(&pane.session_id) {
+            cmds.push(mark_home(&pane.session_id));
+        }
+    }
     for pane in &snap.panes {
         if pane.agent.is_some()
             || pane.role.is_some()
             || pane.ui
             || pane.workmux_sidebar
             || pane.dead
+            || pane.home
             || done.contains(pane.session_id.as_str())
         {
             continue;
@@ -86,6 +94,7 @@ pub fn cmds(snap: &Snapshot) -> Vec<TmuxCmd> {
             options::DIR,
             &pane.session_path,
         ));
+        cmds.push(mark_home(&pane.session_id));
         if sandboxed(&pane.session_name) {
             cmds.push(TmuxCmd::set_pane_option(
                 &pane.id,
@@ -179,6 +188,7 @@ mod tests {
                 "set-option -p -t %1 @kmux_agent claude:/home/u/git/app",
                 "set-option -p -t %1 @kmux_kind claude",
                 "set-option -p -t %1 @kmux_dir /home/u/git/app",
+                "set-option -t $a @kmux_home 1",
             ]
         );
     }
@@ -195,8 +205,8 @@ mod tests {
             named(pane("%4", "$b", "@b"), "[PI][*]~/x", "/home/u/x"),
         ]);
         let got = args(&cmds(&s));
-        assert_eq!(got.len(), 3, "{got:?}");
-        assert!(got.iter().all(|c| c.contains("-t %2 ")), "{got:?}");
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got[..3].iter().all(|c| c.contains("-t %2 ")), "{got:?}");
     }
 
     #[test]
@@ -214,12 +224,22 @@ mod tests {
 
     #[test]
     fn an_agent_that_exists_is_not_adopted_again() {
-        let s = snap(vec![named(
+        let mut s = snap(vec![named(
             agent("%1", "$a", "claude:/home/u/x"),
             "[CC]~/x",
             "/home/u/x",
         )]);
+        // `agents` set the pane options: the session gets its mark only.
+        assert_eq!(args(&cmds(&s)), ["set-option -t $a @kmux_home 1"]);
+        s.panes[0].home = true;
         assert!(cmds(&s).is_empty());
+    }
+
+    #[test]
+    fn a_shell_that_is_left_in_a_home_session_is_no_agent() {
+        let mut shell = named(pane("%2", "$a", "@a"), "[CC]~/x", "/home/u/x");
+        shell.home = true;
+        assert!(cmds(&snap(vec![shell])).is_empty());
     }
 
     #[test]
