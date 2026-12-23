@@ -97,7 +97,8 @@ fn targets() -> [(Kind, Option<PathBuf>, Check, Install); 3] {
 }
 
 /// Install the hooks for each agent CLI that is found, or report the state.
-/// Returns false if `check_only` found hooks that are not installed.
+/// An error of one agent does not stop the others. Returns false if there was
+/// an error, or if `check_only` found hooks that are not installed.
 pub fn run(check_only: bool, out: &mut impl Write) -> Result<bool> {
     let mut complete = true;
     for (kind, dir, check, install) in targets() {
@@ -105,12 +106,21 @@ pub fn run(check_only: bool, out: &mut impl Write) -> Result<bool> {
             writeln!(out, "{kind}: {}", State::NotFound.text())?;
             continue;
         };
-        let state = check(&dir)?;
-        if check_only || matches!(state, State::NotFound | State::Installed) {
-            writeln!(out, "{kind}: {}", state.text())?;
-            complete &= matches!(state, State::NotFound | State::Installed);
-        } else {
-            writeln!(out, "{kind}: {}", install(&dir)?)?;
+        let result = check(&dir).and_then(|state| {
+            let ready = matches!(state, State::NotFound | State::Installed);
+            if check_only || ready {
+                complete &= ready;
+                Ok(state.text().to_string())
+            } else {
+                install(&dir)
+            }
+        });
+        match result {
+            Ok(text) => writeln!(out, "{kind}: {text}")?,
+            Err(e) => {
+                complete = false;
+                writeln!(out, "{kind}: error: {e:#}")?;
+            }
         }
     }
     Ok(complete)
