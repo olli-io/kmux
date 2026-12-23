@@ -6,7 +6,7 @@ pub mod view;
 pub mod worktree;
 
 use crate::config::Config;
-use crate::domain::{Agent, AgentId, Kind, Location, home_session_name};
+use crate::domain::{AGENT_ENV, Agent, AgentId, Kind, Location, STATUS_DIR_ENV, home_session_name};
 use crate::proto::{self, Conn, Request};
 use crate::tmux::{
     RealTmux, Snapshot, Tag, Tmux, TmuxCmd, TmuxError, apply, options, snapshot::snapshot,
@@ -15,18 +15,6 @@ use anyhow::{Context, Result, bail};
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
-
-const AGENT_ENV: &str = "KMUX_AGENT";
-const STATUS_DIR_ENV: &str = "KMUX_STATUS_DIR";
-
-/// The agent directory: `dir` or the current directory, as its worktree root.
-pub fn locate(dir: Option<&Path>) -> Result<Location> {
-    let dir = match dir {
-        Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir().context("no current directory")?,
-    };
-    Ok(Location::resolve(&dir)?)
-}
 
 /// A snapshot. No tmux server is the same as no pane.
 fn snapshot_or_empty(tmux: &dyn Tmux) -> Result<Snapshot> {
@@ -100,7 +88,7 @@ pub fn start(
     if sandbox && config.sandbox_command(kind).is_none() {
         bail!("the config has no sandbox_command for {kind}");
     }
-    let location = locate(dir)?;
+    let location = Location::locate(dir)?;
     let id = AgentId::new(kind, &location.dir);
     let mut snap = snapshot_or_empty(tmux)?;
     // An agent that `agents` started is the agent of its directory.
@@ -207,7 +195,7 @@ pub fn ls(tmux: &RealTmux, json: bool, out: &mut impl Write) -> Result<()> {
 
 /// `kmux pane <kind> [dir]`.
 pub fn pane(tmux: &RealTmux, kind: Kind, dir: Option<&Path>, out: &mut impl Write) -> Result<()> {
-    let id = AgentId::new(kind, &locate(dir)?.dir);
+    let id = AgentId::new(kind, &Location::locate(dir)?.dir);
     let snap = snapshot_or_empty(tmux)?;
     let Some(pane) = snap.agent(&id) else {
         bail!("no agent {id}");

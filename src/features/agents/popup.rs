@@ -511,14 +511,6 @@ fn age(status_ts: u64, now: u64) -> String {
     }
 }
 
-/// The kind of an agent, with its sandbox.
-fn kind_text(agent: &Agent) -> String {
-    match &agent.sandbox {
-        Some(sandbox) => format!("{} · {sandbox}", agent.kind),
-        None => agent.kind.to_string(),
-    }
-}
-
 /// The path first. An agent then has its age, kind and title.
 fn row_line(row: &Row, now: u64) -> Line<'static> {
     let dim = Style::default().fg(DIM);
@@ -531,7 +523,7 @@ fn row_line(row: &Row, now: u64) -> Line<'static> {
                 Some(Status::Done) => Color::Rgb(0xa9, 0xb6, 0x65),
                 None => DIM,
             };
-            let mut stats = vec![age(agent.status_ts, now), kind_text(agent)];
+            let mut stats = vec![age(agent.status_ts, now), agent.kind_text()];
             stats.retain(|part| !part.is_empty());
             Line::from(vec![
                 Span::styled("● ", Style::default().fg(color)),

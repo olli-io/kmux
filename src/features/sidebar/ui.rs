@@ -302,10 +302,6 @@ pub fn tile(
     // The worktree name contains the project name, thus line two has the kind
     // only, and the sandbox if the agent has one.
     let primary = agent.worktree.as_deref().unwrap_or(&agent.project);
-    let secondary = match &agent.sandbox {
-        Some(sandbox) => format!("{} · {sandbox}", agent.kind),
-        None => agent.kind.to_string(),
-    };
     let body = width.saturating_sub(CHROME + icons.width);
     let time = Span::styled(elapsed(agent.status_ts, now), text_dim);
     let stats = agent
@@ -336,7 +332,7 @@ pub fn tile(
         ),
         line(
             Span::styled(icon[1], icon_style),
-            spread(&secondary, text_dim, stats, body),
+            spread(&agent.kind_text(), text_dim, stats, body),
         ),
         line(
             Span::styled(icon[2], icon_style),

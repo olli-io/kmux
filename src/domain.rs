@@ -8,6 +8,10 @@ use std::str::FromStr;
 
 /// The environment variable that selects the tmux socket. It comes before `$TMUX`.
 pub const TMUX_SOCKET_ENV: &str = "KMUX_TMUX_SOCKET";
+/// The environment of an agent, for its status hook: the agent id, and the
+/// directory of the status files.
+pub const AGENT_ENV: &str = "KMUX_AGENT";
+pub const STATUS_DIR_ENV: &str = "KMUX_STATUS_DIR";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DomainError {
@@ -195,6 +199,14 @@ impl Agent {
             None => self.project.clone(),
         }
     }
+
+    /// The kind, with the sandbox if the agent has one.
+    pub fn kind_text(&self) -> String {
+        match &self.sandbox {
+            Some(sandbox) => format!("{} · {sandbox}", self.kind),
+            None => self.kind.to_string(),
+        }
+    }
 }
 
 /// Sort agents as the sidebar shows them: by group, then most recent first.
@@ -231,6 +243,11 @@ impl Location {
             ));
         }
         Ok(Self::of_canonical(&dir))
+    }
+
+    /// `resolve`, with the current directory as the default.
+    pub fn locate(dir: Option<&Path>) -> Result<Self, DomainError> {
+        Self::resolve(dir.unwrap_or(Path::new(".")))
     }
 
     /// The same as `resolve`, for a directory that is canonical already.

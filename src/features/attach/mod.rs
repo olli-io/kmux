@@ -7,11 +7,7 @@ use anyhow::{Context, Result, bail};
 use std::path::Path;
 
 pub fn run(tmux: &RealTmux, kind: Kind, dir: Option<&Path>) -> Result<()> {
-    let dir = match dir {
-        Some(dir) => dir.to_path_buf(),
-        None => std::env::current_dir().context("no current directory")?,
-    };
-    let id = AgentId::new(kind, &Location::resolve(&dir)?.dir);
+    let id = AgentId::new(kind, &Location::locate(dir)?.dir);
     let read = || match snapshot(tmux) {
         Err(TmuxError::ServerGone) => Ok(Snapshot::default()),
         other => other,

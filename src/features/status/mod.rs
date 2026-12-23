@@ -5,16 +5,13 @@ pub mod setup;
 
 pub use inbox::Inbox;
 
-use crate::domain::{Agent, AgentId, Status, now_secs};
+use crate::domain::{AGENT_ENV, Agent, AgentId, STATUS_DIR_ENV, Status, now_secs};
 use crate::tmux::{Snapshot, TmuxCmd, options};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
-
-pub const AGENT_ENV: &str = "KMUX_AGENT";
-pub const STATUS_DIR_ENV: &str = "KMUX_STATUS_DIR";
 
 /// The status value of a file that reports no status.
 const CLEAR: &str = "clear";
