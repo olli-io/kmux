@@ -7,6 +7,7 @@ mod config;
 mod domain;
 mod features;
 mod proto;
+mod theme;
 mod tmux;
 
 use anyhow::Result;

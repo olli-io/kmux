@@ -5,6 +5,7 @@ use super::{list, start, worktree};
 use crate::config::Config;
 use crate::domain::{Agent, AgentId, Kind, Status, now_secs, sort_agents, tilde};
 use crate::proto::{self, Request};
+use crate::theme;
 use crate::tmux::RealTmux;
 use anyhow::Result;
 use crossterm::{
@@ -469,16 +470,15 @@ fn centered(area: Rect) -> Rect {
     }
 }
 
-// Colors: gruvbox material, as the sidebar. BORDER is the
-// `pane-border-style` color of tmux.conf.
-const BORDER: Color = Color::Rgb(0x50, 0x49, 0x45);
-const BACKDROP: Color = Color::Rgb(0x14, 0x16, 0x17);
+// BORDER is the `pane-border-style` color of tmux.conf.
+const BORDER: Color = theme::BG5_HARD;
+const BACKDROP: Color = theme::BG_DIM;
 
-const TEXT: Color = Color::Rgb(212, 190, 152); // fg0
-const DIM: Color = Color::Rgb(146, 131, 116);
-const KEY: Color = Color::Rgb(0xd8, 0xa6, 0x57);
-const SELECTED_BG: Color = Color::Rgb(0x28, 0x28, 0x28);
-const DANGER: Color = Color::Rgb(0xea, 0x69, 0x62);
+const TEXT: Color = theme::FG0;
+const DIM: Color = theme::GREY1;
+const KEY: Color = theme::YELLOW;
+const SELECTED_BG: Color = theme::BG1;
+const DANGER: Color = theme::RED;
 
 fn separator() -> Span<'static> {
     Span::styled(" | ", Style::default().fg(BORDER))
@@ -518,9 +518,9 @@ fn row_line(row: &Row, now: u64) -> Line<'static> {
         Row::Project(dir) => Line::from(vec![Span::styled("○ ", dim), Span::raw(tilde(dir))]),
         Row::Agent(agent) => {
             let color = match agent.status {
-                Some(Status::Working) => Color::Rgb(0x7d, 0xae, 0xa3),
+                Some(Status::Working) => theme::BLUE,
                 Some(Status::Waiting) => DANGER,
-                Some(Status::Done) => Color::Rgb(0xa9, 0xb6, 0x65),
+                Some(Status::Done) => theme::GREEN,
                 None => DIM,
             };
             let mut stats = vec![age(agent.status_ts, now), agent.kind_text()];

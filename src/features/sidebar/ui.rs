@@ -5,6 +5,7 @@ use super::app::{App, Mode, TILE_PITCH};
 use super::keymap::HELP;
 use crate::config::{Align, IconStyle};
 use crate::domain::{Agent, GitStatus, Status};
+use crate::theme;
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Layout, Rect},
@@ -15,20 +16,20 @@ use ratatui::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The background of the sidebar.
-const BG: Color = Color::Rgb(0x14, 0x16, 0x17);
-const SELECTED_BG: Color = Color::Rgb(0x1d, 0x20, 0x21);
-const ON_VIEW_FG: Color = Color::Rgb(221, 199, 161); // fg1
-const DIMMED: Color = Color::Rgb(146, 131, 116); // grey1
+const BG: Color = theme::BG_DIM;
+const SELECTED_BG: Color = theme::BG0;
+const ON_VIEW_FG: Color = theme::FG1;
+const DIMMED: Color = theme::GREY1;
 /// The stripe and the icon of an agent with no status.
-const NO_STATUS: Color = Color::Rgb(124, 111, 100); // grey0
-const SELECTED_DIMMED: Color = Color::Rgb(168, 153, 132); // grey2
-const TEXT: Color = Color::Rgb(212, 190, 152); // fg0
-const BORDER: Color = Color::Rgb(90, 82, 76); // bg5
-const INFO: Color = Color::Rgb(125, 174, 163); // blue
-const SUCCESS: Color = Color::Rgb(169, 182, 101); // green
-const WARNING: Color = Color::Rgb(216, 166, 87); // yellow
-const DANGER: Color = Color::Rgb(234, 105, 98); // red
-const ACCENT: Color = Color::Rgb(211, 134, 155); // purple
+const NO_STATUS: Color = theme::GREY0;
+const SELECTED_DIMMED: Color = theme::GREY2;
+const TEXT: Color = theme::FG0;
+const BORDER: Color = theme::BG5;
+const INFO: Color = theme::BLUE;
+const SUCCESS: Color = theme::GREEN;
+const WARNING: Color = theme::YELLOW;
+const DANGER: Color = theme::RED;
+const ACCENT: Color = theme::PURPLE;
 /// Stripe (1), space (2) and gap (2) on the left and a margin (1) on the right. The
 /// icon is between the stripe and the gap.
 const CHROME: usize = 6;
