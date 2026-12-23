@@ -16,11 +16,7 @@ pub enum Action {
 }
 
 /// The keys of the key list. The keys that move the cursor are not in it.
-pub const HELP: [(&str, &str); 3] = [
-    ("l", "Focus"),
-    ("a", "Agent picker"),
-    ("x", "Kill agent"),
-];
+pub const HELP: [(&str, &str); 3] = [("l", "Focus"), ("a", "Agent picker"), ("x", "Kill agent")];
 
 pub fn action(key: KeyEvent) -> Option<Action> {
     if key.modifiers.contains(KeyModifiers::CONTROL) {
