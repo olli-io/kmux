@@ -61,7 +61,7 @@ Home sessions: one for each agent
 
 The agent on view has one tmux layer: its pane is a usual pane of the UI
 window. kmux adds no pane to a home session but the slot pane, and sets no
-option on it but the pane options of 4.5 and the window size of 4.3.
+option on it but the options of 4.5 and the window size of 4.3.
 
 ### 4.2 Invariants
 
@@ -125,6 +125,7 @@ it.
 | `@kmux_sandbox` | pane | The sandbox of the agent, for example `srt`. Absent: no sandbox |
 | `@kmux_seen` | pane | Unix time when the user last had this agent on view |
 | `@kmux_ui` | window | `1` on the UI window |
+| `@kmux_home` | session | `1` on a home session, also after its agent stopped (section 5.1.1) |
 
 ### 4.6 Rules for tmux use
 
@@ -154,11 +155,13 @@ shows the agent also while it is on view.
   window home, kills the slot pane, and does not set the sidebar width or
   the size of a home window.
 - Show `B` while the terminal has a client: `switch-client -c <client> -t
-  <session of B>`. The terminal keeps its one client, thus a change of
+  <pane of B>`. The terminal keeps its one client, thus a change of
   agent starts no process.
 - Show `B` while the terminal has no client: the daemon sends `attach
-  {session}` and `kmux slot` runs `tmux attach-session`. The pass waits for
-  the client (1 s at most) before it reads the next snapshot.
+  {session}` with the pane id of `B` (`%12`), and `kmux slot` runs `tmux
+  attach-session -t <pane of B>`. The pass waits for the client (1 s
+  at most) before it reads the next snapshot. The target is the pane and not
+  the session, because the home session can have a different current window.
 - Show nothing: `detach-client` on that client.
 - With no client, `kmux slot` shows the placeholder text. `q` stops it.
   When no agent exists, or the snapshot has `picker`, it shows the picker
@@ -172,7 +175,8 @@ shows the agent also while it is on view.
   `KITTY_WINDOW_ID`. In other terminals the focus does not change.
 - `layout: kitty` in the config makes `kmux` do this layout: it starts
   `kmux slot` in a split to the right with `kitty @ launch
-  --location=vsplit`, then opens the UI. kitty needs `allow_remote_control`
+  --location=vsplit`, then opens the UI. If a slot terminal is registered
+  already, it makes no second split. kitty needs `allow_remote_control`
   and the `splits` layout. A terminal that is not a kitty window gets the
   tmux layout.
 
@@ -196,7 +200,10 @@ syntax, but no kmux pane options and no kmux environment. The daemon adopts
 it in each pass, in the invocation of the pass:
 
 - The session name starts with a marker (`[CC]`, `[OC]`, `[PI]`), and the
-  session has no agent pane.
+  session has no agent pane and no `@kmux_home`.
+- The daemon sets `@kmux_home 1` on each session that it adopts, and `kmux
+  new` sets it on each session that it makes. Thus a shell that the user
+  opened in a home session does not become an agent when the agent stops.
 - The first pane that is not a workmux sidebar becomes the agent. The directory
   is the start directory of the session (`#{session_path}`).
 - `[*]` after the marker (`[CC][*]~/git/app`) is the mark of a sandboxed
@@ -204,7 +211,8 @@ it in each pass, in the invocation of the pass:
 - One agent for each id: the sandboxed agent (`[CC][*]`) or the bare agent
   of a directory that has an agent already is not adopted.
 - `kmux new` adopts before it looks for the agent, so it starts no second one.
-- `agents` sets the three pane options itself, then runs
+- `agents` sets the three pane options itself (the daemon then sets
+  `@kmux_home`), then runs
   `kmux show --ui --focus <id>` and gives the focus to the terminal of the
   UI session. It opens that terminal (`kmux`) if there is none.
 
@@ -230,8 +238,9 @@ code.
 
 ### 5.3 Stop
 
-`x` in the sidebar, after a confirmation, kills the agent pane. Repair
-(section 4.4) does the rest.
+`x` in the sidebar kills the agent pane. It asks first only when the status
+is `working` or `waiting`: an agent that is `done` or has no status stops at
+once. Repair (section 4.4) does the rest.
 
 ### 5.4 Attach from a different terminal
 
@@ -274,7 +283,8 @@ is. A terminal on a different home session shows its agent.
 
 tmux hooks: `pane-exited`, `after-kill-pane`, `session-created`,
 `session-closed`, `client-attached`, `client-detached`,
-`client-session-changed`, `window-resized`.
+`client-session-changed`, `window-resized`. The daemon installs them again
+when the process id of the tmux server changes.
 
 `kmux _notify` connects to the socket, writes one frame and exits. It never
 starts the daemon and always exits with 0.
@@ -301,8 +311,15 @@ Worker threads (file watcher, socket accept) only send messages to this thread
 - Path: `$XDG_RUNTIME_DIR/kmux/<instance>.sock`, mode `0600`.
 - Frame: 4-byte big-endian length, then JSON. Maximum 1 MiB. This is the
   workmux framing.
-- Each message has `"v": 3`. A daemon with a different version tells the client
-  to restart it.
+- Each message has `"v": 5`. A daemon with a different version answers with
+  `error` and `"restart": true`. The `v` of this answer is the version of the
+  daemon, and the old side starts again:
+  - The daemon is older: the client stops it and starts the installed one.
+    `kmux` does this before it selects the agent to show.
+  - The client is older: a sidebar, a placeholder or `kmux slot` replaces
+    itself with the installed program (`exec`), one time for each daemon
+    version. If the versions are different after that, it shows a message.
+    Each other command restarts the daemon one time.
 
 Client to daemon:
 
@@ -318,13 +335,13 @@ Client to daemon:
 | `shutdown` | Stop the daemon |
 
 Daemon to client: `snapshot`, and `ok` or `error {message}` for a request.
-To the slot terminal also `attach {session}`.
+To the slot terminal also `attach {session}`: the pane id of the agent.
 
 Snapshot:
 
 ```json
 {
-  "v": 3,
+  "v": 5,
   "rev": 42,
   "on_view": "claude:/home/u/git/app",
   "warnings": [],
@@ -342,20 +359,25 @@ Snapshot:
     "external_clients": 0,
     "sandbox": "srt",
     "git": {
-      "ahead": 0, "behind": 0, "has_conflict": false, "is_dirty": true,
+      "ahead": 0, "behind": 0, "is_dirty": true,
       "lines_added": 12, "lines_removed": 3,
       "uncommitted_added": 5, "uncommitted_removed": 0,
       "base_branch": "main", "branch": "feat",
       "has_upstream": false, "is_rebasing": false
     }
-  }]
+  }],
+  "picker": false,
+  "slot_terminal": false
 }
 ```
 
-`git` has the workmux `GitStatus` fields. It is absent when the directory is
-not a git worktree. A worker thread collects it each 5 s while a sidebar is
-connected, and at once after a status file change. A new result makes a new
-snapshot with no tmux call.
+`picker`: the slot must show the picker (section 8.4). `slot_terminal`: a
+slot terminal is registered (section 4.7).
+
+`git` has the workmux `GitStatus` fields, but not `has_conflict`. It is absent
+when the directory is not a git worktree. A worker thread collects it each 5 s
+while a sidebar is connected, and at once after a status file change. A new
+result makes a new snapshot with no tmux call.
 
 ## 7. Status
 
@@ -492,7 +514,7 @@ The spinner timer runs only while an agent is `working`.
 | `Home` / `End` | First / last |
 | `Enter`, `l` | Show the agent and focus the slot |
 | `a` | The agent picker (section 8.4) in the slot |
-| `x` | Kill the agent (asks first) |
+| `x` | Kill the agent (asks first if it is `working` or `waiting`) |
 | a key of `sidebar.keys` | Run its command in `sh`, in the directory of the selected agent (also in `KMUX_DIR`; the pane id of the agent is in `KMUX_PANE`). The key replaces a built-in key. A command that fails gives a message. |
 | `?` | Help |
 
@@ -644,8 +666,12 @@ kmux/
 Dependency rules:
 
 - A slice can use `domain`, `config`, `tmux` and `proto`.
-- A slice does not use a different slice. The exception is `daemon`, which
-  calls the handler of each slice.
+- A slice does not use a different slice. The exceptions:
+  - `daemon` calls the handler of each slice.
+  - `slot` runs the picker (`agents::popup`) and uses `kitty`.
+  - `agents` makes a worktree with the git command of `git`.
+  - `status` finds the agent of a pane with `agents::adopt`, which makes its
+    directory with `status::make_private_dir`.
 - `tmux` and `proto` use only `domain`.
 
 ### 10.1 Practices
