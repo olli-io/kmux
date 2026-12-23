@@ -1,6 +1,6 @@
 //! One pass: snapshot -> plan -> apply, until the plan is empty.
 
-use super::plan::{Want, attach_request, plan};
+use super::plan::{Want, attach_request, plan, select_shown};
 use crate::tmux::{Snapshot, Tmux, TmuxCmd, TmuxError, apply, snapshot::snapshot};
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,8 @@ fn await_client(tmux: &dyn Tmux, want: &Want) -> Result<(Snapshot, bool), TmuxEr
 
 /// Run one pass. `extra` gives more commands for a snapshot (status marks);
 /// they go into the same invocation. `attach` asks `kmux slot` to attach its
-/// terminal to a session, and returns false if it cannot. Returns the last
-/// snapshot.
+/// terminal to an agent pane, and returns false if it cannot. Returns the
+/// last snapshot.
 pub fn pass(
     tmux: &dyn Tmux,
     want: &Want,
@@ -45,28 +45,34 @@ pub fn pass(
 ) -> Result<Snapshot, TmuxError> {
     let mut snap = read(tmux, want)?;
     let mut asked = false;
-    for _ in 0..MAX_ROUNDS {
+    for round in 0..=MAX_ROUNDS {
         let mut cmds = plan(&snap, want);
+        if round == 0 {
+            cmds.extend(select_shown(&snap, want));
+        }
         cmds.extend(extra(&snap));
         // One request for each pass: a terminal that does not attach is not
         // asked again.
-        let session = attach_request(&snap, want).filter(|_| !asked);
-        if cmds.is_empty() && session.is_none() {
+        let pane = attach_request(&snap, want).filter(|_| !asked);
+        if cmds.is_empty() && pane.is_none() {
             break;
         }
-        // A client of the slot terminal attaches some time after the
-        // request.
-        let mut starts_client = false;
+        if round == MAX_ROUNDS {
+            tracing::warn!("no stable state after {MAX_ROUNDS} plans: {cmds:?}");
+            break;
+        }
         match apply(tmux, &cmds) {
             Ok(_) => {}
             Err(TmuxError::ServerGone) => return Err(TmuxError::ServerGone),
             // The state changed after the snapshot. Plan again.
             Err(e) => tracing::warn!("plan failed: {e}"),
         }
-        if let Some(session) = session {
+        // A client of the slot terminal attaches some time after the
+        // request.
+        let starts_client = pane.is_some_and(|pane| {
             asked = true;
-            starts_client |= attach(session);
-        }
+            attach(pane)
+        });
         if starts_client {
             let (next, attached) = await_client(tmux, want)?;
             snap = next;

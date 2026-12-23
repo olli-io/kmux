@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 enum Msg {
     State(Option<SnapshotMsg>),
@@ -137,9 +137,17 @@ fn pick(
             let _ = crate::proto::call(&socket, &Request::Picker { close: true });
         });
     }
-    // The daemon sends `attach`, or the state with no picker.
-    if (done || cancelled) && stop.is_none() {
-        stop = rx.recv_timeout(STATE_WAIT).ok();
+    // The daemon sends `attach`, or the state with no picker. An old state
+    // can come before it.
+    let deadline = Instant::now() + STATE_WAIT;
+    while stop.is_none() && ((done && wants_picker(state)) || (cancelled && asked(state))) {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Msg::State(new)) => *state = new,
+            Ok(Msg::Key(key)) if is_ctrl_c(&key) => stop = Some(Msg::Quit),
+            Ok(Msg::Key(_) | Msg::Redraw) => {}
+            Ok(msg @ (Msg::Attach(_) | Msg::Quit)) => stop = Some(msg),
+            Err(_) => break,
+        }
     }
     Ok(stop)
 }
@@ -207,12 +215,12 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
                 Msg::Key(_) => {}
                 Msg::State(new) => state = new,
                 Msg::Redraw => shown = None,
-                Msg::Attach(session) => {
+                Msg::Attach(pane) => {
                     // The tmux client has the terminal until it stops.
                     keys.paused.store(true, Ordering::SeqCst);
                     let reading = keys.reading.lock().unwrap_or_else(|e| e.into_inner());
                     leave(&mut out);
-                    let status = tmux.attach(&session);
+                    let status = tmux.attach(&pane);
                     enter(&mut out)?;
                     drop(reading);
                     keys.paused.store(false, Ordering::SeqCst);

@@ -1,7 +1,7 @@
 //! The pure planner of the UI window: show an agent (4.3) and repair (4.4).
 
 use crate::domain::AgentId;
-use crate::tmux::{Pane, Role, Snapshot, Tag, TmuxCmd, options};
+use crate::tmux::{Pane, Role, Snapshot, Tag, TmuxCmd, options, snapshot::Client};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ fn target<'a>(snap: &'a Snapshot, want: &Want) -> Option<&'a Pane> {
     }
 }
 
-/// The session that the terminal of `kmux slot` must attach to: a request to
+/// The pane that the terminal of `kmux slot` must attach to: a request to
 /// show an agent, while that terminal has no client. tmux cannot start a
 /// client in a terminal that is not its own, thus the daemon asks `kmux slot`.
 pub fn attach_request<'a>(snap: &'a Snapshot, want: &Want) -> Option<&'a str> {
@@ -87,7 +87,22 @@ pub fn attach_request<'a>(snap: &'a Snapshot, want: &Want) -> Option<&'a str> {
     if snap.slot_client().is_some() || snap.agents().any(|p| p.ui) {
         return None;
     }
-    target(snap, want).map(|agent| agent.session_id.as_str())
+    target(snap, want).map(|agent| agent.id.as_str())
+}
+
+/// The target is the pane, not the session: the user can have a different
+/// current window in the home session.
+fn switch_client(client: &Client, agent: &Pane) -> TmuxCmd {
+    TmuxCmd::new(["switch-client", "-c", &client.name, "-t", &agent.id])
+}
+
+/// Select the window of the agent to show, when the client of the slot is in
+/// its session already. The snapshot does not tell the current window, thus
+/// this is not in `plan`: the result would never be empty.
+pub fn select_shown(snap: &Snapshot, want: &Want) -> Option<TmuxCmd> {
+    let client = snap.slot_client()?;
+    let agent = target(snap, want)?;
+    (client.session_id == agent.session_id).then(|| switch_client(client, agent))
 }
 
 /// The commands for the client of the terminal of `kmux slot`.
@@ -102,13 +117,7 @@ fn client_cmds(snap: &Snapshot, want: &Want) -> Vec<TmuxCmd> {
     match (&want.show, target(snap, want)) {
         (Show::Agent { .. }, Some(agent)) => {
             if client.session_id != agent.session_id {
-                cmds.push(TmuxCmd::new([
-                    "switch-client",
-                    "-c",
-                    &client.name,
-                    "-t",
-                    &agent.session_id,
-                ]));
+                cmds.push(switch_client(client, agent));
             }
         }
         (Show::Nothing { only }, _) => {
@@ -686,7 +695,7 @@ mod tests {
         let mut s = idle();
         s.slot_tty = Some(TTY.to_string());
         assert_eq!(args(&plan(&s, &show_a)), ["kill-pane -t %2"]);
-        assert_eq!(attach_request(&s, &show_a), Some("$a"));
+        assert_eq!(attach_request(&s, &show_a), Some("%3"));
         // The sidebar has the width of its terminal: no resize.
         let mut s = split_idle();
         s.panes[0].width = 200;
@@ -704,7 +713,7 @@ mod tests {
         let s = split_idle();
         let show_b = split(show(B, true));
         assert!(plan(&s, &show_b).is_empty());
-        assert_eq!(attach_request(&s, &show_b), Some("$b"));
+        assert_eq!(attach_request(&s, &show_b), Some("%4"));
         assert_eq!(attach_request(&s, &split(want(Show::Keep))), None);
         assert_eq!(attach_request(&s, &split(show("pi:/nowhere", false))), None);
         // With a client, tmux moves it.
@@ -712,8 +721,17 @@ mod tests {
         assert_eq!(attach_request(&s, &show_b), None);
         assert_eq!(
             args(&plan(&s, &show_b)),
-            [format!("switch-client -c {TTY} -t $b")]
+            [format!("switch-client -c {TTY} -t %4")]
         );
+        assert_eq!(select_shown(&s, &show_b), None);
+        // In the session already: its current window can be a different one.
+        let show_a = split(show(A, true));
+        assert!(plan(&s, &show_a).is_empty());
+        assert_eq!(
+            args(select_shown(&s, &show_a).as_slice()),
+            [format!("switch-client -c {TTY} -t %3")]
+        );
+        assert_eq!(select_shown(&s, &split(want(Show::Keep))), None);
         // With no slot terminal, there is no request.
         assert_eq!(attach_request(&idle(), &show(B, false)), None);
     }
