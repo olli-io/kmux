@@ -78,8 +78,12 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                 {
                     app.click(mouse.row, Instant::now())
                 }
-                Ok(Event::Input(TermEvent::FocusGained | TermEvent::FocusLost)) => {
-                    app.focus_changed();
+                Ok(Event::Input(TermEvent::FocusGained)) => {
+                    app.focus_changed(true);
+                    None
+                }
+                Ok(Event::Input(TermEvent::FocusLost)) => {
+                    app.focus_changed(false);
                     None
                 }
                 Ok(Event::Input(_)) => None,

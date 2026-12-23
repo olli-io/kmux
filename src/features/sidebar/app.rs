@@ -35,6 +35,7 @@ pub struct App {
     /// The number of tiles that the screen has room for.
     pub visible: usize,
     last_move: Option<Instant>,
+    focused: bool,
     pub mode: Mode,
     /// The last error of a request.
     pub message: Option<String>,
@@ -54,6 +55,7 @@ impl Default for App {
             top: 0,
             visible: 0,
             last_move: None,
+            focused: true,
             mode: Mode::Normal,
             message: None,
             icons: IconStyle::default(),
@@ -101,6 +103,7 @@ impl App {
     }
 
     pub fn set_snapshot(&mut self, snapshot: Option<SnapshotMsg>, now: Instant) {
+        let old_on_view = self.on_view().cloned();
         self.snapshot = snapshot;
         if let Mode::ConfirmStop(id) = &self.mode
             && !self.order_source().iter().any(|a| &a.id == id)
@@ -108,6 +111,10 @@ impl App {
             self.mode = Mode::Normal;
         }
         self.reorder(now);
+        // `Enter` moves the focus before the snapshot with the new agent arrives.
+        if !self.focused && self.on_view() != old_on_view.as_ref() {
+            self.cursor_to_on_view();
+        }
     }
 
     fn order_source(&self) -> &[Agent] {
@@ -144,11 +151,16 @@ impl App {
 
     /// The sidebar got or lost the focus: the cursor goes to the agent on
     /// view, which is the agent that the user comes from or goes to.
-    pub fn focus_changed(&mut self) {
+    pub fn focus_changed(&mut self, focused: bool) {
+        self.focused = focused;
+        self.cursor_to_on_view();
+    }
+
+    fn cursor_to_on_view(&mut self) {
         if self.mode != Mode::Normal {
             return;
         }
-        let on_view = self.snapshot.as_ref().and_then(|s| s.on_view.as_ref());
+        let on_view = self.on_view();
         if let Some(index) = on_view.and_then(|id| self.order.iter().position(|o| o == id)) {
             self.cursor = index;
         }
@@ -429,6 +441,32 @@ pub mod tests {
         app.visible = 1;
         assert_eq!(app.click(4, now), None);
         assert_eq!(app.cursor, 0);
+    }
+
+    #[test]
+    fn the_cursor_follows_the_agent_on_view_with_no_focus() {
+        let now = Instant::now();
+        let on_view = |name: &str| {
+            let mut snap = snapshot(vec![agent("a", None, 0), agent("b", None, 0)]);
+            snap.on_view = Some(
+                snap.agents
+                    .iter()
+                    .find(|a| a.project == name)
+                    .unwrap()
+                    .id
+                    .clone(),
+            );
+            Some(snap)
+        };
+        let mut app = App::default();
+        app.set_snapshot(on_view("a"), now);
+        app.key(key('j'), now);
+        app.set_snapshot(on_view("a"), now);
+        assert_eq!(app.cursor, 1, "the user moves the cursor");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), now);
+        app.focus_changed(false);
+        app.set_snapshot(on_view("b"), now);
+        assert_eq!(app.selected().unwrap().project, "b");
     }
 
     #[test]
