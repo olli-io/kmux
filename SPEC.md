@@ -265,8 +265,10 @@ is. A terminal on a different home session shows its agent.
 
 - One daemon for each tmux server. The instance id is a hash of the tmux socket
   path.
-- `kmux`, `kmux new` and `kmux attach` start it if it does not run. A
-  file lock (`flock`) prevents two daemons.
+- These start it if it does not run: `kmux`, `kmux new`, `kmux show`,
+  `kmux popup`, `kmux slot`, and the picker when it shows, starts or stops an
+  agent. `kmux attach` starts it only if the agent is in the UI window. A file
+  lock (`flock`) prevents two daemons.
 - It runs detached, with no terminal, and logs to
   `$XDG_STATE_HOME/kmux/daemon.log`.
 - It stops when the tmux server is gone, or when no agent and no UI session
@@ -402,8 +404,9 @@ An agent can run in a sandbox that blocks unix sockets. Thus the agent hook
 does not use the daemon socket or tmux. It writes a file:
 
 - Command: `kmux status <working|waiting|done|clear>`.
-- It reads `KMUX_AGENT` and `KMUX_STATUS_DIR`. Without them it does nothing
-  and exits with 0.
+- It reads `KMUX_AGENT` and `KMUX_STATUS_DIR`. If one of them is not set, it
+  uses the pane file of an adopted agent (section 5.1.1). Without that file it
+  does nothing and exits with 0.
 - It writes `<dir>/<sha256 of the id>.json` with a temporary file and a rename:
   `{"agent": "...", "status": "working", "ts": 1766400000}`.
 - Each tmux server has its own directory: `<status_dir>/<instance>`, mode
@@ -421,13 +424,15 @@ gone. The files are data only; nothing in them is run.
 
 `kmux setup` installs the hooks for each agent CLI that it finds, and
 `kmux setup --check` reports the state. Port `src/agent_setup/` from workmux
-(MIT) for `claude`, `opencode` and `pi`. The hook events are the same as in
+(MIT) for `claude`, `opencode` and `pi`. The hook events come from
 workmux:
 
 | Agent event | Command |
 |---|---|
 | Prompt submitted, tool used | `kmux status working` |
-| Permission request | `kmux status waiting` |
+| Claude Code: `PermissionRequest`, `PreToolUse` of `AskUserQuestion` or `ExitPlanMode`, `Notification` of `permission_prompt` or `elicitation_dialog` | `kmux status waiting` |
+| opencode: `permission.asked`, `question.asked` | `kmux status waiting` |
+| opencode: `permission.replied`, `question.replied`, `question.rejected` | `kmux status working` |
 | Stop | `kmux status done` |
 | Interrupt (Claude Code 2.1.335 or later) | `kmux status clear` |
 
@@ -576,7 +581,7 @@ agent exists: `Esc` only clears the filter.
 | `Ctrl+o` | Project: start the agent, do not show it, keep the picker |
 | `Ctrl+n` | New worktree: ask for a name, `git worktree add` the directory `<main worktree>.<name>` on the branch `<name>` (new if it does not exist), start an agent there |
 | `Ctrl+x` | Stop the agent (no confirmation) |
-| arrows, `Ctrl+j` / `Ctrl+k` | Move |
+| arrows, `Ctrl+j` / `Ctrl+k`, `Ctrl+p` (up) | Move |
 | `Esc` | Cancel |
 
 ## 9. CLI and config
