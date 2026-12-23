@@ -137,8 +137,6 @@ impl Status {
 pub struct GitStatus {
     pub ahead: usize,
     pub behind: usize,
-    /// A merge with the base branch would have a conflict.
-    pub has_conflict: bool,
     /// Changes that are not committed (staged, not staged or untracked).
     pub is_dirty: bool,
     /// Lines added in commits (`base...HEAD`).

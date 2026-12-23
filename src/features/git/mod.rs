@@ -266,16 +266,6 @@ fn resolve_commits(dir: &Path, base_branch: &str) -> Option<(String, String)> {
     (lines.next().is_none() && is_oid(&head) && is_oid(&base)).then_some((head, base))
 }
 
-/// Would a merge of `head` into `base` have a conflict?
-fn predict_conflict(dir: &Path, base: &str, head: &str) -> Option<bool> {
-    let output = git(dir, &["merge-tree", "--write-tree", base, head])?;
-    match output.status.code() {
-        Some(0) => Some(false),
-        Some(1) => Some(true),
-        _ => None,
-    }
-}
-
 struct Base {
     branch: String,
     base_branch: String,
@@ -287,7 +277,6 @@ struct Entry {
     head: String,
     base: String,
     committed: Option<(usize, usize)>,
-    conflict: Option<bool>,
 }
 
 #[derive(Default)]
@@ -383,7 +372,6 @@ pub fn status(dir: &Path, cache: &mut Cache) -> Option<GitStatus> {
                 head,
                 base,
                 committed: None,
-                conflict: None,
             },
         );
     }
@@ -391,11 +379,7 @@ pub fn status(dir: &Path, cache: &mut Cache) -> Option<GitStatus> {
         if entry.committed.is_none() {
             entry.committed = numstat(dir, &format!("{}...{}", entry.base, entry.head));
         }
-        if entry.conflict.is_none() {
-            entry.conflict = predict_conflict(dir, &entry.base, &entry.head);
-        }
         (status.lines_added, status.lines_removed) = entry.committed.unwrap_or_default();
-        status.has_conflict = entry.conflict.unwrap_or(false);
     }
     Some(status)
 }
@@ -498,7 +482,7 @@ mod tests {
         run(dir, &["commit", "-q", "-am", "second"]);
         let committed = status(dir, &mut cache).unwrap();
         assert_eq!((committed.lines_added, committed.lines_removed), (2, 1));
-        assert!(!committed.is_dirty && !committed.has_conflict);
+        assert!(!committed.is_dirty);
         assert_eq!(committed.base_branch, "main");
 
         std::fs::write(dir.join("a.txt"), "1\nx\ny\nz\n").unwrap();
@@ -544,20 +528,6 @@ mod tests {
         assert_eq!(added(), 2);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(added(), 0);
-    }
-
-    #[test]
-    fn a_conflict_with_the_base_branch_is_predicted() {
-        let tmp = repo();
-        let dir = tmp.path();
-        run(dir, &["checkout", "-q", "-b", "feat"]);
-        std::fs::write(dir.join("a.txt"), "feat\n2\n3\n").unwrap();
-        run(dir, &["commit", "-q", "-am", "feat"]);
-        run(dir, &["checkout", "-q", "main"]);
-        std::fs::write(dir.join("a.txt"), "main\n2\n3\n").unwrap();
-        run(dir, &["commit", "-q", "-am", "main"]);
-        run(dir, &["checkout", "-q", "feat"]);
-        assert!(status(dir, &mut Cache::default()).unwrap().has_conflict);
     }
 
     #[test]
