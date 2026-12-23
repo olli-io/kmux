@@ -452,6 +452,7 @@ pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
     };
     let mut lines: Vec<Line> = Vec::new();
     if let Some(message) = message {
+        app.visible = 0;
         let style = Style::default().fg(DIMMED);
         lines.extend(
             message
@@ -470,6 +471,7 @@ pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
             app.offset = app.cursor + 1 - visible;
         }
         app.offset = app.offset.min(count.saturating_sub(visible));
+        app.visible = visible;
 
         let on_view = app.on_view().cloned();
         let divider = || Line::styled("─".repeat(list.width as usize), Style::default().fg(BORDER));

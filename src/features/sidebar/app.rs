@@ -32,6 +32,8 @@ pub struct App {
     pub offset: usize,
     /// The row of the first tile on the screen.
     pub top: u16,
+    /// The number of tiles that the screen has room for.
+    pub visible: usize,
     last_move: Option<Instant>,
     pub mode: Mode,
     /// The last error of a request.
@@ -50,6 +52,7 @@ impl Default for App {
             cursor: 0,
             offset: 0,
             top: 0,
+            visible: 0,
             last_move: None,
             mode: Mode::Normal,
             message: None,
@@ -217,8 +220,9 @@ impl App {
         if row % TILE_PITCH == TILE_PITCH - 1 {
             return None;
         }
-        let index = self.offset + row / TILE_PITCH;
-        if index >= self.order.len() {
+        let tile = row / TILE_PITCH;
+        let index = self.offset + tile;
+        if tile >= self.visible || index >= self.order.len() {
             return None;
         }
         self.move_to(index, now);
@@ -408,11 +412,23 @@ pub mod tests {
             Some(snapshot(vec![agent("a", None, 0), agent("b", None, 0)])),
             now,
         );
+        app.visible = 2;
         assert!(app.click(3, now).is_none(), "the line between two tiles");
         assert!(app.click(9, now).is_none(), "below the last tile");
         let request = app.click(4, now);
         assert_eq!(app.cursor, 1);
         assert!(matches!(request, Some(Request::Show { focus: true, .. })));
+    }
+
+    #[test]
+    fn a_click_below_the_visible_tiles_does_nothing() {
+        let now = Instant::now();
+        let mut app = App::default();
+        let agents = ["a", "b", "c"].map(|name| agent(name, None, 0)).to_vec();
+        app.set_snapshot(Some(snapshot(agents)), now);
+        app.visible = 1;
+        assert_eq!(app.click(4, now), None);
+        assert_eq!(app.cursor, 0);
     }
 
     #[test]
