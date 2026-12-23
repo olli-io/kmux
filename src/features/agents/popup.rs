@@ -100,12 +100,16 @@ impl Row {
     }
 }
 
+/// The notice in the worktree stage.
+const WORKTREE_DEPRECATED: &str = "Deprecated. Use worktrunk: wt switch --create <name>";
+
 enum Stage {
     List,
     /// The kind of the new agent in this directory, and the cursor of the
     /// kinds. The cursor of the list does not change.
     Kind(PathBuf, usize),
     /// The name of the new worktree in the project of this directory.
+    /// Deprecated: see `worktree`.
     Worktree(PathBuf, String),
     Error(String),
 }
@@ -420,7 +424,7 @@ impl Picker {
             ),
             Stage::Worktree(dir, name) => (
                 input(&[("enter", "make and start")], "new worktree", name),
-                vec![],
+                vec![Line::styled(WORKTREE_DEPRECATED, dim)],
                 Line::styled(format!("in the project of {}", tilde(dir)), dim),
             ),
             Stage::Error(message) => (
@@ -606,6 +610,7 @@ fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) 
             return Ok(false);
         }
         Outcome::Worktree(dir, name) => {
+            #[allow(deprecated)]
             let path = worktree::add(&dir, &name)?;
             let kind = Kind::ALL[0];
             let id = start(tmux, config, kind, Some(&path), sandboxed(kind, true))?;

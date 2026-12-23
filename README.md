@@ -123,7 +123,7 @@ running agents. Type to filter. You can also type the path of a directory
 | `Shift+Enter`, `Ctrl+b` | Start claude without the sandbox |
 | `Tab` | Select the agent kind for the directory. Then `Enter` or `1`-`3` starts it, `Ctrl+b` starts it without the sandbox, and `Backspace` goes back. |
 | `Ctrl+o` | If the directory has no agent, start claude in the background and keep the picker open |
-| `Ctrl+n` | Type a name, then make a git worktree and start claude in it |
+| `Ctrl+n` | Deprecated. Type a name, then make a git worktree and start claude in it |
 | `Ctrl+x` | Stop the agent. kmux does not ask first. |
 | `Down` / `Up`, `Ctrl+j` / `Ctrl+k` | Move the cursor |
 | `Esc` | Close the picker |
@@ -131,7 +131,9 @@ running agents. Type to filter. You can also type the path of a directory
 - The picker starts an agent with its `sandbox_command` if the config has one.
 - `Ctrl+n` makes the worktree beside the main worktree: the name `feat` in
   `~/git/app` gives `~/git/app.feat` on the branch `feat`. The branch is new if
-  it does not exist.
+  it does not exist. This function is deprecated. Use
+  [worktrunk](https://worktrunk.dev) to make, merge and remove worktrees
+  (`wt switch --create feat`), then start the agent in the worktree directory.
 - While no agent runs, the picker stays in the slot and `Esc` only clears the
   filter.
 

@@ -21,7 +21,7 @@ be moved into it with small changes.
 - A sidebar in each window or session (the workmux global mode).
 - A grid, a zoom mode, view panes.
 - A Projects panel, a worktree tree, git status of projects.
-- Worktree commands (`add`, `merge`, `remove`).
+- Worktree commands (`add`, `merge`, `remove`). worktrunk (`wt`) does these.
 - Backends other than tmux.
 - Status from pane text (the old kmux YAML rules).
 - Idle timeout, custom commands, the old `kmux-run`.
@@ -579,7 +579,7 @@ agent exists: `Esc` only clears the filter.
 | `Shift+Enter`, `Ctrl+b` | Start `claude` bare in the directory of the row |
 | `Tab` | Select the kind for the directory of the row. `Enter` or `1`-`3` start it, `Ctrl+b` starts it bare |
 | `Ctrl+o` | Project: start the agent, do not show it, keep the picker |
-| `Ctrl+n` | New worktree: ask for a name, `git worktree add` the directory `<main worktree>.<name>` on the branch `<name>` (new if it does not exist), start an agent there |
+| `Ctrl+n` | Deprecated, use worktrunk (`wt switch --create <name>`). New worktree: ask for a name, `git worktree add` the directory `<main worktree>.<name>` on the branch `<name>` (new if it does not exist), start an agent there |
 | `Ctrl+x` | Stop the agent (no confirmation) |
 | arrows, `Ctrl+j` / `Ctrl+k`, `Ctrl+p` (up) | Move |
 | `Esc` | Cancel |
@@ -682,7 +682,7 @@ Dependency rules:
 - A slice does not use a different slice. The exceptions:
   - `daemon` calls the handler of each slice.
   - `slot` runs the picker (`agents::popup`) and uses `kitty`.
-  - `agents` makes a worktree with the git command of `git`.
+  - `agents` makes a worktree with the git command of `git` (deprecated).
   - `status` finds the agent of a pane with `agents::adopt`, which writes its
     files with `status::make_private_dir` and `status::write_atomic`.
 - `tmux` and `proto` use only `domain`.
@@ -731,7 +731,7 @@ Each milestone is usable and has an acceptance test.
 | Row templates (`{primary} {fill} {elapsed}`) | workmux `sidebar/template/` | `features/sidebar/template/` |
 | PR and check status | workmux `sidebar/daemon/workers.rs`, `github` | `features/github/`, a daemon worker; new snapshot fields |
 | Groups, fold, sort modes | workmux `sidebar/app.rs`, `snapshot.rs` | `features/sidebar/` |
-| Worktree `add` / `merge` / `remove` | workmux `command/add.rs` and others | `features/worktree/` |
+| Worktree `add` / `merge` / `remove` | workmux `command/add.rs` and others | None: worktrunk (`wt`) does these. `agents/worktree.rs` (`Ctrl+n`) is deprecated |
 | More agent kinds | workmux `agent_setup/` | `features/status/setup/` |
 | Quiet and interrupted detection | workmux `daemon/observe.rs` | `features/status/quiet.rs` |
 | Status from pane text | old kmux `internal/status/detect` | `features/status/detect/` |

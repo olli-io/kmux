@@ -1,4 +1,7 @@
 //! A new git worktree for the picker: plain `git worktree add`.
+//!
+//! Deprecated: worktrunk (`wt`) manages the worktrees. Do not add functions
+//! here.
 
 use crate::domain::Location;
 use crate::features::git::command as git;
@@ -16,6 +19,7 @@ pub fn path(main: &Path, name: &str) -> PathBuf {
 
 /// Make the worktree `name` in the project of `dir`, on the branch `name`.
 /// The branch is new if it does not exist. Returns the worktree directory.
+#[deprecated(note = "use worktrunk: `wt switch --create <name>`")]
 pub fn add(dir: &Path, name: &str) -> Result<PathBuf> {
     let main = Location::resolve(dir)?.main;
     if !main.join(".git").exists() {
@@ -46,6 +50,7 @@ pub fn add(dir: &Path, name: &str) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
 
