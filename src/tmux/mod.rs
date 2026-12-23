@@ -82,13 +82,13 @@ impl RealTmux {
         cmd
     }
 
-    /// Attach this terminal to a session, or switch the client if this
-    /// process is in the same tmux server. Blocks until the client detaches.
-    pub fn attach(&self, session_id: &str) -> Result<ExitStatus, TmuxError> {
+    /// Attach this terminal to a session or a pane, or switch the client if
+    /// this process is in the same tmux server. Blocks until the client detaches.
+    pub fn attach(&self, target: &str) -> Result<ExitStatus, TmuxError> {
         let argv: Vec<String> = if inside(&self.socket) {
-            vec!["switch-client".into(), "-t".into(), session_id.into()]
+            vec!["switch-client".into(), "-t".into(), target.into()]
         } else {
-            vec!["attach-session".into(), "-t".into(), session_id.into()]
+            vec!["attach-session".into(), "-t".into(), target.into()]
         };
         tracing::debug!(target: "tmux", ?argv, "attach");
         let mut cmd = self.command(&argv);

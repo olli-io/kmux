@@ -378,7 +378,10 @@ fn footer_lines(app: &App) -> Vec<Line<'static>> {
 /// key with its action. The keys are yellow, the text has the color of an
 /// agent with no status. The rows are at the left, after one column of space.
 fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
-    let mut entries: Vec<(String, String)> = vec![("?".to_string(), "Show keybinds".to_string())];
+    let mut entries: Vec<(String, String)> = Vec::new();
+    if !app.keys.contains_key(&'?') {
+        entries.push(("?".to_string(), "Show keybinds".to_string()));
+    }
     if app.mode == Mode::Help {
         entries = HELP
             .iter()

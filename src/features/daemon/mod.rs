@@ -127,9 +127,9 @@ impl Daemon {
         let want = self.want(show);
         let inbox = &self.inbox;
         let slot_stream = self.slot_term().map(|(stream, _)| stream);
-        let attach = |session: &str| {
+        let attach = |pane: &str| {
             let response = Response::Attach {
-                session: session.to_string(),
+                session: pane.to_string(),
             };
             slot_stream.is_some_and(|stream| send(stream, &response))
         };

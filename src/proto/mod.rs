@@ -64,8 +64,8 @@ pub enum Request {
         close: bool,
     },
     /// `kmux slot`: this connection is the slot, in the terminal `tty`. The
-    /// daemon sends snapshots, and `attach` when the terminal must show a
-    /// session. The registration ends with the connection.
+    /// daemon sends snapshots, and `attach` when the terminal must show an
+    /// agent. The registration ends with the connection.
     Slot {
         tty: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,7 +85,7 @@ pub enum Response {
         restart: bool,
     },
     Snapshot(SnapshotMsg),
-    /// To `kmux slot`: attach a tmux client to this session.
+    /// To `kmux slot`: attach a tmux client to this agent pane (`%12`).
     Attach {
         session: String,
     },
