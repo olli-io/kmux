@@ -24,14 +24,18 @@ use ratatui::{
 };
 use std::path::{Path, PathBuf};
 
-/// The directories of the picker: `~`, `~/.config`, then the projects.
+/// The directories of the picker: `~`, `~/.config`, then the projects. They
+/// are canonical, as the directory of an agent is.
 pub fn picker_dirs(roots: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+    let mut all = Vec::new();
     if let Some(home) = home::home_dir() {
-        dirs.push(home.join(".config"));
-        dirs.insert(0, home);
+        all.push(home.join(".config"));
+        all.insert(0, home);
     }
-    for dir in project_dirs(roots) {
+    all.extend(project_dirs(roots));
+    let mut dirs = Vec::new();
+    for dir in all {
+        let dir = dir.canonicalize().unwrap_or(dir);
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -76,10 +80,9 @@ fn typed_dir(query: &str) -> Option<PathBuf> {
     } else {
         return None;
     };
-    path.is_dir().then_some(path)
+    path.canonicalize().ok().filter(|path| path.is_dir())
 }
 
-/// One line of the list.
 #[derive(Debug, Clone, PartialEq)]
 enum Row {
     Agent(Box<Agent>),
@@ -98,8 +101,9 @@ impl Row {
 
 enum Stage {
     List,
-    /// The kind of the new agent in this directory.
-    Kind(PathBuf),
+    /// The kind of the new agent in this directory, and the cursor of the
+    /// kinds. The cursor of the list does not change.
+    Kind(PathBuf, usize),
     /// The name of the new worktree in the project of this directory.
     Worktree(PathBuf, String),
     Error(String),
@@ -114,10 +118,13 @@ struct Picker {
     /// Draw a box with a border at the center of the terminal, and the
     /// BACKDROP color outside it: the picker in the slot.
     border: bool,
-    /// Do not wait for the daemon to show an agent: this terminal is the
-    /// slot, and the daemon waits for it to attach a client.
-    no_wait: bool,
+    /// With it, do not wait for the daemon to show an agent: this terminal is
+    /// the slot, and the daemon waits for it to attach a client.
+    on_error: Option<OnError>,
 }
+
+/// Gets the error of a request that the picker did not wait for.
+pub type OnError = Box<dyn FnOnce(String) + Send>;
 
 /// What the picker gets from its terminal.
 pub enum Input {
@@ -166,7 +173,7 @@ impl Picker {
             cursor: 0,
             stage: Stage::List,
             border: false,
-            no_wait: false,
+            on_error: None,
         }
     }
 
@@ -219,23 +226,25 @@ impl Picker {
     fn len(&self) -> usize {
         match self.stage {
             Stage::List => self.rows().len(),
-            Stage::Kind(_) => Kind::ALL.len(),
+            Stage::Kind(..) => Kind::ALL.len(),
             Stage::Worktree(..) | Stage::Error(_) => 0,
         }
     }
 
     fn step(&mut self, down: bool) {
-        let len = self.len();
-        if len == 0 {
-            self.cursor = 0;
-        } else if down {
-            self.cursor = (self.cursor + 1).min(len - 1);
+        let last = self.len().saturating_sub(1);
+        let cursor = match &mut self.stage {
+            Stage::Kind(_, cursor) => cursor,
+            _ => &mut self.cursor,
+        };
+        *cursor = if down {
+            (*cursor + 1).min(last)
         } else {
-            self.cursor = self.cursor.saturating_sub(1);
-        }
+            cursor.saturating_sub(1)
+        };
     }
 
-    /// New agents and projects, after a start or a kill.
+    /// The agents after a start or a kill.
     fn reload(&mut self, agents: Vec<Agent>) {
         self.agents = agents;
         self.cursor = self.cursor.min(self.len().saturating_sub(1));
@@ -264,10 +273,10 @@ impl Picker {
             (Stage::Error(_), _) => self.stage = Stage::List,
             (_, KeyCode::Esc) => return Outcome::Cancel,
             (_, KeyCode::Char('c')) if ctrl => return Outcome::Cancel,
-            (Stage::List | Stage::Kind(_), KeyCode::Down) => self.step(true),
-            (Stage::List | Stage::Kind(_), KeyCode::Up) => self.step(false),
-            (Stage::List | Stage::Kind(_), KeyCode::Char('j')) if ctrl => self.step(true),
-            (Stage::List | Stage::Kind(_), KeyCode::Char('k' | 'p')) if ctrl => self.step(false),
+            (Stage::List | Stage::Kind(..), KeyCode::Down) => self.step(true),
+            (Stage::List | Stage::Kind(..), KeyCode::Up) => self.step(false),
+            (Stage::List | Stage::Kind(..), KeyCode::Char('j')) if ctrl => self.step(true),
+            (Stage::List | Stage::Kind(..), KeyCode::Char('k' | 'p')) if ctrl => self.step(false),
 
             (Stage::List, _) if enter => match self.row() {
                 Some(Row::Agent(agent)) if !bare => return Outcome::Show(agent.id.clone()),
@@ -276,8 +285,7 @@ impl Picker {
             },
             (Stage::List, KeyCode::Tab) => {
                 if let Some(row) = self.row() {
-                    self.stage = Stage::Kind(row.dir().clone());
-                    self.cursor = 0;
+                    self.stage = Stage::Kind(row.dir().clone(), 0);
                 }
             }
             (Stage::List, KeyCode::Char('o')) if ctrl => {
@@ -304,18 +312,15 @@ impl Picker {
                 self.cursor = 0;
             }
 
-            (Stage::Kind(_), KeyCode::Char('j')) => self.step(true),
-            (Stage::Kind(_), KeyCode::Char('k')) => self.step(false),
-            (Stage::Kind(dir), _) if enter => {
-                return Self::start(Kind::ALL[self.cursor.min(2)], dir, !bare, true);
+            (Stage::Kind(..), KeyCode::Char('j')) => self.step(true),
+            (Stage::Kind(..), KeyCode::Char('k')) => self.step(false),
+            (Stage::Kind(dir, cursor), _) if enter => {
+                return Self::start(Kind::ALL[*cursor], dir, !bare, true);
             }
-            (Stage::Kind(dir), KeyCode::Char(c @ '1'..='3')) => {
+            (Stage::Kind(dir, _), KeyCode::Char(c @ '1'..='3')) => {
                 return Self::start(Kind::ALL[c as usize - '1' as usize], dir, true, true);
             }
-            (Stage::Kind(_), KeyCode::Backspace) => {
-                self.stage = Stage::List;
-                self.cursor = 0;
-            }
+            (Stage::Kind(..), KeyCode::Backspace) => self.stage = Stage::List,
 
             (Stage::Worktree(dir, name), KeyCode::Enter) => {
                 if !name.is_empty() {
@@ -361,7 +366,6 @@ impl Picker {
         // The text that has no color of its own.
         f.buffer_mut().set_style(area, Style::default().fg(TEXT));
         let dim = Style::default().fg(DIM);
-        // The keys, then the label and the text of the input.
         let input = |keys: &[(&str, &str)], label: &str, text: &str| {
             let mut spans = key_spans(keys);
             spans.push(Span::raw(format!("{label}: {text}")));
@@ -396,7 +400,7 @@ impl Picker {
                     ]),
                 )
             }
-            Stage::Kind(dir) => (
+            Stage::Kind(dir, _) => (
                 input(
                     &[
                         ("enter", "start"),
@@ -442,9 +446,11 @@ impl Picker {
                     .add_modifier(Modifier::BOLD),
             );
         let mut state = ListState::default();
-        if matches!(self.stage, Stage::List | Stage::Kind(_)) {
-            state.select(Some(self.cursor));
-        }
+        state.select(match self.stage {
+            Stage::List => Some(self.cursor),
+            Stage::Kind(_, cursor) => Some(cursor),
+            Stage::Worktree(..) | Stage::Error(_) => None,
+        });
         f.render_stateful_widget(list, body, &mut state);
         f.render_widget(rule(), rule_bottom);
         f.render_widget(Paragraph::new(hint), indent(foot));
@@ -525,7 +531,6 @@ fn row_line(row: &Row, now: u64) -> Line<'static> {
                 Some(Status::Done) => Color::Rgb(0xa9, 0xb6, 0x65),
                 None => DIM,
             };
-            // No columns: each part comes directly after the one before.
             let mut stats = vec![age(agent.status_ts, now), kind_text(agent)];
             stats.retain(|part| !part.is_empty());
             Line::from(vec![
@@ -548,21 +553,24 @@ fn next_input() -> Result<Input> {
     }
 }
 
-/// Ask the daemon to show an agent and focus the slot.
-fn show(tmux: &RealTmux, agent: AgentId, wait: bool) -> Result<()> {
+/// Ask the daemon to show an agent and focus the slot. With `on_error`, do
+/// not wait for the answer.
+fn show(tmux: &RealTmux, agent: AgentId, on_error: Option<OnError>) -> Result<()> {
     let request = Request::Show {
         agent: Some(agent),
         next: false,
         prev: false,
         focus: true,
     };
-    if wait {
-        proto::call(tmux.socket(), &request)?;
-    } else {
+    if let Some(on_error) = on_error {
         let socket = tmux.socket().to_path_buf();
         std::thread::spawn(move || {
-            let _ = proto::call(&socket, &request);
+            if let Err(e) = proto::call(&socket, &request) {
+                on_error(format!("{e:#}"));
+            }
         });
+    } else {
+        proto::call(tmux.socket(), &request)?;
     }
     Ok(())
 }
@@ -578,10 +586,9 @@ fn agents(tmux: &RealTmux) -> Vec<Agent> {
 fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) -> Result<bool> {
     // "Sandboxed" is the default only if the config has a sandbox command.
     let sandboxed = |kind: Kind, sandbox: bool| sandbox && config.sandbox_command(kind).is_some();
-    let wait = !picker.no_wait;
     match outcome {
         Outcome::Continue | Outcome::Cancel => return Ok(false),
-        Outcome::Show(id) => show(tmux, id, wait)?,
+        Outcome::Show(id) => show(tmux, id, picker.on_error.take())?,
         Outcome::Start {
             kind,
             dir,
@@ -589,7 +596,7 @@ fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) 
             show: true,
         } => {
             let id = start(tmux, config, kind, Some(&dir), sandboxed(kind, sandbox))?;
-            show(tmux, id, wait)?;
+            show(tmux, id, picker.on_error.take())?;
         }
         Outcome::Start {
             kind, dir, sandbox, ..
@@ -610,7 +617,7 @@ fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) 
             let path = worktree::add(&dir, &name)?;
             let kind = Kind::ALL[0];
             let id = start(tmux, config, kind, Some(&path), sandboxed(kind, true))?;
-            show(tmux, id, wait)?;
+            show(tmux, id, picker.on_error.take())?;
         }
     }
     Ok(true)
@@ -622,23 +629,23 @@ const EXTENDED_KEYS_OFF: &str = "\x1b[>4m";
 /// Run the picker in this terminal. `Ok(true)`: the picker did an action
 /// that shows an agent. `Ok(false)`: the user cancelled it.
 pub fn run(tmux: &RealTmux, config: &Config) -> Result<bool> {
-    run_with(tmux, config, false, false, next_input)
+    run_with(tmux, config, false, None, next_input)
 }
 
 /// The picker with the input of the caller: for a program that reads the
-/// terminal itself. `Input::Close` gives `Ok(false)`. `no_wait`: do not
-/// wait for the daemon to show the agent. `border`: draw the box with the
-/// border, and the backdrop color outside it.
+/// terminal itself. `Input::Close` gives `Ok(false)`. `on_error`: do
+/// not wait for the daemon to show the agent; it gets the error. `border`:
+/// draw the box with the border, and the backdrop color outside it.
 pub fn run_with(
     tmux: &RealTmux,
     config: &Config,
     border: bool,
-    no_wait: bool,
+    on_error: Option<OnError>,
     mut next: impl FnMut() -> Result<Input>,
 ) -> Result<bool> {
     let mut picker = Picker::new(agents(tmux), picker_dirs(&config.project_roots()));
     picker.border = border;
-    picker.no_wait = no_wait;
+    picker.on_error = on_error;
     let mut terminal = ratatui::init();
     // Shift+Enter is a key of its own only with extended keys: modifyOtherKeys
     // for tmux (`extended-keys on`), the kitty protocol for a terminal.
@@ -726,13 +733,22 @@ mod tests {
     #[test]
     fn home_and_its_config_are_the_first_directories() {
         let home = home::home_dir().unwrap();
-        let dirs = picker_dirs(&[]);
-        assert_eq!(dirs, [home.clone(), home.join(".config")]);
-        let picker = Picker::new(vec![], dirs);
-        assert_eq!(
-            dir_text(picker.rows()[1].dir()).split(' ').next_back(),
-            Some("~/.config")
-        );
+        let config = home.join(".config");
+        let canonical = |dir: &PathBuf| dir.canonicalize().unwrap_or(dir.clone());
+        assert_eq!(picker_dirs(&[]), [canonical(&home), canonical(&config)]);
+        assert_eq!(dir_text(&config).split(' ').next_back(), Some("~/.config"));
+    }
+
+    #[test]
+    fn a_symlink_to_a_project_is_the_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().canonicalize().unwrap().join("app");
+        std::fs::create_dir(&app).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&app, &link).unwrap();
+        let dirs = picker_dirs(&[tmp.path().to_path_buf()]);
+        assert_eq!(typed_dir(&link.display().to_string()), Some(app.clone()));
+        assert_eq!(dirs[2..], [app]);
     }
 
     #[test]
@@ -825,9 +841,11 @@ mod tests {
 
     #[test]
     fn tab_selects_the_kind() {
-        let mut picker = Picker::new(vec![], vec![PathBuf::from("/g/web")]);
+        let dirs = vec![PathBuf::from("/g/app"), PathBuf::from("/g/web")];
+        let mut picker = Picker::new(vec![], dirs);
+        picker.key(key(KeyCode::Down));
         assert_eq!(picker.key(key(KeyCode::Tab)), Outcome::Continue);
-        assert!(matches!(picker.stage, Stage::Kind(_)));
+        assert!(matches!(picker.stage, Stage::Kind(..)));
         picker.key(key(KeyCode::Down));
         assert_eq!(
             picker.key(ctrl('b')),
@@ -848,6 +866,8 @@ mod tests {
         ));
         picker.key(key(KeyCode::Backspace));
         assert!(matches!(picker.stage, Stage::List));
+        // The list has the same row as before.
+        assert_eq!(picker.row(), Some(Row::Project(PathBuf::from("/g/web"))));
         assert_eq!(picker.key(key(KeyCode::Esc)), Outcome::Cancel);
     }
 

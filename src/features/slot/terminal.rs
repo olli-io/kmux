@@ -23,7 +23,10 @@ use std::time::{Duration, Instant};
 
 enum Msg {
     State(Option<SnapshotMsg>),
+    /// The pane that the tmux client must show.
     Attach(String),
+    /// The daemon could not show the agent of the picker.
+    Error(String),
     Key(KeyEvent),
     Redraw,
     Quit,
@@ -98,11 +101,12 @@ fn input(input: &Input, tx: &Sender<Msg>) {
     }
 }
 
-/// The picker in this terminal. Returns the message that stopped it, if
+/// The picker in this terminal. `tx` gets the error of its request. Returns the message that stopped it, if
 /// one did. `Ctrl+c` stops the program.
 fn pick(
     tmux: &RealTmux,
     config: &Config,
+    tx: &Sender<Msg>,
     rx: &Receiver<Msg>,
     state: &mut Option<SnapshotMsg>,
 ) -> Result<Option<Msg>> {
@@ -110,7 +114,11 @@ fn pick(
     let mut closed = false;
     // The daemon waits for the client of this terminal: do not wait for
     // the daemon.
-    let done = popup::run_with(tmux, config, true, true, || {
+    let error_tx = tx.clone();
+    let on_error: popup::OnError = Box::new(move |e| {
+        let _ = error_tx.send(Msg::Error(e));
+    });
+    let done = popup::run_with(tmux, config, true, Some(on_error), || {
         loop {
             match rx.recv()? {
                 Msg::Key(key) if is_ctrl_c(&key) => stop = Some(Msg::Quit),
@@ -122,7 +130,7 @@ fn pick(
                         continue;
                     }
                 }
-                msg @ (Msg::Attach(_) | Msg::Quit) => stop = Some(msg),
+                msg @ (Msg::Attach(_) | Msg::Error(_) | Msg::Quit) => stop = Some(msg),
             }
             closed = true;
             return Ok(PickerInput::Close);
@@ -145,7 +153,7 @@ fn pick(
             Ok(Msg::State(new)) => *state = new,
             Ok(Msg::Key(key)) if is_ctrl_c(&key) => stop = Some(Msg::Quit),
             Ok(Msg::Key(_) | Msg::Redraw) => {}
-            Ok(msg @ (Msg::Attach(_) | Msg::Quit)) => stop = Some(msg),
+            Ok(msg @ (Msg::Attach(_) | Msg::Error(_) | Msg::Quit)) => stop = Some(msg),
             Err(_) => break,
         }
     }
@@ -171,11 +179,13 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
     std::thread::spawn(move || connection(&socket, &request, &conn_tx));
     let keys = Arc::new(Input::default());
     let reader = Arc::clone(&keys);
-    std::thread::spawn(move || input(&reader, &tx));
+    let input_tx = tx.clone();
+    std::thread::spawn(move || input(&reader, &input_tx));
 
     let mut out = std::io::stdout();
     enter(&mut out)?;
-    let mut state = None;
+    let mut state: Option<SnapshotMsg> = None;
+    let mut error: Option<String> = None;
     let mut shown: Option<Vec<String>> = None;
     let result = (|| -> Result<()> {
         loop {
@@ -183,13 +193,13 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
             let msg = match rx.try_recv() {
                 Ok(msg) => msg,
                 Err(TryRecvError::Disconnected) => break,
-                Err(TryRecvError::Empty) if wants_picker(&state) => {
+                Err(TryRecvError::Empty) if error.is_none() && wants_picker(&state) => {
                     leave(&mut out);
                     // The keys must go to the picker.
                     if let Some(window) = &kitty {
                         kitty::focus(window);
                     }
-                    let stop = pick(tmux, config, &rx, &mut state);
+                    let stop = pick(tmux, config, &tx, &rx, &mut state);
                     enter(&mut out)?;
                     shown = None;
                     match stop? {
@@ -198,7 +208,10 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
                     }
                 }
                 Err(TryRecvError::Empty) => {
-                    let lines = text(&state, true);
+                    let lines = match &error {
+                        Some(e) => vec!["error".to_string(), e.clone(), "Press a key.".to_string()],
+                        None => text(&state, true),
+                    };
                     if shown.as_ref() != Some(&lines) {
                         draw(&mut out, &lines)?;
                         shown = Some(lines);
@@ -212,10 +225,18 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
             match msg {
                 Msg::Quit => break,
                 Msg::Key(key) if key.code == KeyCode::Char('q') || is_ctrl_c(&key) => break,
-                Msg::Key(_) => {}
-                Msg::State(new) => state = new,
+                Msg::Key(_) => error = None,
+                Msg::State(new) => {
+                    // The error stays until there is something else to show.
+                    if new.as_ref().is_none_or(|s| s.picker || s.on_view.is_some()) {
+                        error = None;
+                    }
+                    state = new;
+                }
+                Msg::Error(e) => error = Some(e),
                 Msg::Redraw => shown = None,
                 Msg::Attach(pane) => {
+                    error = None;
                     // The tmux client has the terminal until it stops.
                     keys.paused.store(true, Ordering::SeqCst);
                     let reading = keys.reading.lock().unwrap_or_else(|e| e.into_inner());
