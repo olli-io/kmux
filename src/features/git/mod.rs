@@ -18,18 +18,25 @@ const MAX_AGE: Duration = Duration::from_secs(30);
 /// The status of each directory that is a git worktree.
 pub type Statuses = HashMap<PathBuf, GitStatus>;
 
-/// Run git. It does not take `index.lock`: the git commands of the user
-/// must not wait for this monitor.
-fn git(dir: &Path, args: &[&str]) -> Option<Output> {
-    Command::new("git")
-        .arg("-C")
+/// A git command in `dir`. The variables of a git hook do not change the
+/// repository.
+pub(crate) fn command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(dir)
-        .arg("--no-optional-locks")
-        .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// Run git. It does not take `index.lock`: the git commands of the user
+/// must not wait for this monitor.
+fn git(dir: &Path, args: &[&str]) -> Option<Output> {
+    command(dir)
+        .arg("--no-optional-locks")
+        .args(args)
         .stderr(Stdio::null())
         .output()
         .ok()
@@ -71,7 +78,6 @@ fn count_lines(path: &Path) -> std::io::Result<usize> {
 }
 
 fn parse_numstat(output: &[u8]) -> (usize, usize) {
-    // Only the first two tab fields are used.
     output.split(|b| *b == b'\n').fold((0, 0), |(a, r), line| {
         let mut fields = line.split(|b| *b == b'\t');
         let mut number = || {

@@ -1,9 +1,9 @@
 //! A new git worktree for the picker: plain `git worktree add`.
 
 use crate::domain::Location;
+use crate::features::git::command as git;
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// The directory of the worktree `name`: `<main worktree>.<name>`, beside the
 /// main worktree. `/` in the name becomes `-`.
@@ -12,12 +12,6 @@ pub fn path(main: &Path, name: &str) -> PathBuf {
     dir.push(".");
     dir.push(name.replace('/', "-"));
     PathBuf::from(dir)
-}
-
-fn git(main: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(main).stdin(Stdio::null());
-    cmd
 }
 
 /// Make the worktree `name` in the project of `dir`, on the branch `name`.
