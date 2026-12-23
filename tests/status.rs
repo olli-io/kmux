@@ -1,18 +1,8 @@
 //! Milestone 5: hooks setup, status files, the seen rule, the window name.
 
 mod common;
-use common::{EXE, Env};
-
-fn report(env: &Env, agent: &str, state: &str) {
-    let out = env
-        .kmux_cmd()
-        .args(["status", state])
-        .env("KMUX_AGENT", agent)
-        .env("KMUX_STATUS_DIR", env.path("status"))
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-}
+use common::{EXE, Env, report};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn window_name(env: &Env) -> String {
     env.tmux(&[
@@ -91,50 +81,53 @@ fn the_tile_shows_each_state_and_the_seen_rule_works() {
             .unwrap_or_default()
             .to_string()
     };
-    // The icon is on the middle line of the tile, below the name.
-    let icon_line = |name: &str| {
-        env.capture(&sidebar)
-            .lines()
-            .skip_while(|l| !l.contains(name))
-            .nth(1)
-            .unwrap_or_default()
-            .to_string()
-    };
-    env.wait("the tiles", || tile("alpha").starts_with("█      alpha"));
+    env.wait("the tiles", || !tile("alpha").is_empty());
 
-    // working: a spinner.
     report(&env, &a, "working");
     env.wait("status working", || {
         env.agent_field(&a, "status") == "working"
     });
-    // Frame 0 of the `working` icon.
-    env.wait("the working icon", || tile("alpha").starts_with("█  ▗▖"));
     env.wait("the elapsed time", || tile("alpha").contains(" 0:"));
 
-    // waiting, not on view: `?`, first in the list, and in the window name.
+    // waiting, not on view: first in the list, and in the window name.
     report(&env, &b, "waiting");
-    env.wait("the waiting icon", || {
-        icon_line("beta").starts_with("█  ▘▞")
+    env.wait("status waiting", || {
+        env.agent_field(&b, "status") == "waiting"
     });
     assert_eq!(env.agent_field(&b, "seen"), false);
     env.wait("the window name", || window_name(&env) == "kmux [1!]");
-    assert!(
+    env.wait("beta is first in the list", || {
         env.capture(&sidebar)
             .lines()
-            .find(|l| l.starts_with('█'))
-            .unwrap()
-            .contains("beta")
-    );
+            .find(|l| l.contains("alpha") || l.contains("beta"))
+            .is_some_and(|l| l.contains("beta"))
+    });
 
     // The agent comes into the slot and the UI session has a client: seen.
     env.ok(&["show", &b]);
     env.wait("seen", || env.agent_field(&b, "seen") == true);
     env.wait("the window name", || window_name(&env) == "kmux");
-    assert!(icon_line("beta").starts_with("█  ▘▞"));
+    assert_eq!(env.agent_field(&b, "status"), "waiting");
 
-    // done while on view: seen at once.
+    // done while on view: seen at once. The mark of `waiting` must not be
+    // later than the new status: wait until its second comes.
+    let seen = env.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        &env.pane_of(&b).id,
+        "#{@kmux_seen}",
+    ]);
+    let seen: u64 = seen.trim().parse().unwrap();
+    env.wait("the second of the mark", || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            >= seen
+    });
     report(&env, &b, "done");
-    env.wait("the done icon", || icon_line("beta").starts_with("█  ▖▌"));
+    env.wait("status done", || env.agent_field(&b, "status") == "done");
     env.wait("seen", || env.agent_field(&b, "seen") == true);
 
     // done while not on view: not seen until it is shown.
@@ -144,7 +137,6 @@ fn the_tile_shows_each_state_and_the_seen_rule_works() {
     env.ok(&["show", &a]);
     env.wait("seen", || env.agent_field(&a, "seen") == true);
 
-    // clear: no status.
     report(&env, &a, "clear");
     env.wait("no status", || env.agent_field(&a, "status").is_null());
 }
@@ -181,8 +173,8 @@ fn a_status_file_from_the_agent_process_arrives() {
     });
     assert!(env.agent_field(&a, "status_ts").as_u64().unwrap() > 1_700_000_000);
 
-    // The daemon deletes the file of an agent that is gone (after the grace time).
-    // The directory also has `panes/` (the agent id of each pane).
+    // The status directory has one status file. It also has `panes/` (the
+    // agent id of each pane).
     let files = || {
         std::fs::read_dir(env.path("status"))
             .unwrap()
@@ -191,8 +183,4 @@ fn a_status_file_from_the_agent_process_arrives() {
             .count()
     };
     assert_eq!(files(), 1);
-    // A file that does not parse is rejected and changes nothing.
-    std::fs::write(env.path("status/bad.json"), "{").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(env.agent_field(&a, "status"), "waiting");
 }

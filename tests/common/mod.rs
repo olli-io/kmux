@@ -2,13 +2,14 @@
 //!
 //! Safety: each process gets `TMUX_TMPDIR` in a temporary directory and an
 //! explicit `KMUX_TMUX_SOCKET`, and `TMUX` is removed. A process can thus
-//! never reach the tmux server of the user, also not through a default.
+//! never reach the tmux server of the user, also not through a default. The
+//! kitty variables are removed: a test must not change the focus of the user.
 
 #![allow(dead_code)]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -18,7 +19,7 @@ const PANE_DEBUG: &str = "#{session_name} #{window_id} #{pane_id} w=#{pane_width
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Env {
-    pub dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     pub socket: PathBuf,
     label: String,
 }
@@ -92,6 +93,8 @@ impl Env {
     fn apply(&self, cmd: &mut Command) {
         cmd.env_remove("TMUX")
             .env_remove("TMUX_PANE")
+            .env_remove("KITTY_LISTEN_ON")
+            .env_remove("KITTY_WINDOW_ID")
             .env("TMUX_TMPDIR", self.dir.path())
             .env("KMUX_TMUX_SOCKET", &self.socket)
             .env("XDG_RUNTIME_DIR", self.path("run"))
@@ -214,7 +217,6 @@ impl Env {
             .unwrap_or_else(|| panic!("no pane for {agent}"))
     }
 
-    /// The number of clients of a session.
     pub fn clients(&self, session_id: &str) -> usize {
         self.tmux(&["list-clients", "-F", "#{session_id}"])
             .lines()
@@ -370,7 +372,6 @@ impl Env {
         (wire, first)
     }
 
-    /// The current snapshot of the daemon.
     pub fn snapshot(&self) -> serde_json::Value {
         self.subscribe().1
     }
@@ -432,6 +433,14 @@ pub fn ids(snapshot: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-pub fn exists(path: &Path) -> bool {
-    path.exists()
+/// Report a status as the hook of an agent does.
+pub fn report(env: &Env, agent: &str, state: &str) {
+    let out = env
+        .kmux_cmd()
+        .args(["status", state])
+        .env("KMUX_AGENT", agent)
+        .env("KMUX_STATUS_DIR", env.path("status"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }

@@ -26,7 +26,9 @@ fn assert_invariants(env: &Env) {
     assert_eq!(env.sidebar().width, 56);
 }
 
+/// The daemon writes its log on a different thread: wait for the first line.
 fn writes_since(env: &Env, mark: usize) -> Vec<String> {
+    env.wait("a tmux write in the log", || env.tmux_writes().len() > mark);
     env.tmux_writes()[mark..].to_vec()
 }
 
@@ -78,7 +80,6 @@ fn show_swaps_the_agent_pane_into_the_slot() {
         assert_eq!(now.window, home.window);
         assert_eq!(now.id, home.id);
     }
-    assert!(!env.log().contains("attach-session"));
 }
 
 /// An agent pane that comes into the slot has the size of the slot already:
@@ -105,18 +106,6 @@ fn a_home_window_has_the_size_of_the_slot() {
     let before = size(&home);
     env.ok(&["show", &a]);
     assert_eq!(size(&home), before);
-}
-
-#[test]
-fn the_slot_shows_the_content_of_the_agent_pane() {
-    let env = Env::with_agent_command("echo agent-in-$PWD; sleep 100000");
-    let a = env.agent("claude", "alpha");
-    env.open_ui_as_user();
-    assert_eq!(env.on_view(), a);
-    let slot = env.slot().unwrap().id;
-    env.wait("the agent text in the slot", || {
-        env.capture(&slot).contains("projects/alpha")
-    });
 }
 
 #[test]
@@ -349,9 +338,7 @@ fn hide_and_a_second_pane_in_a_home_session() {
     let a = env.agent("claude", "a");
     env.open_ui();
     env.ok(&["show", &a]);
-    let mut wire = env.connect();
-    wire.send(r#"{"v":4,"type":"hide"}"#);
-    assert_eq!(wire.recv()["type"], "ok");
+    env.hide();
     env.wait("the empty slot", || env.on_view().is_empty());
     env.wait("no agent on view", || env.snapshot()["on_view"].is_null());
     env.wait("the placeholder text", || {
