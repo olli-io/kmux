@@ -31,11 +31,23 @@ impl State {
     }
 }
 
-/// Write a file with a temporary file and a rename.
+/// Write a file with a temporary file and a rename. A symlink stays, and an
+/// old file keeps its mode: the config can be in a dotfiles repository.
 fn write_atomic(path: &Path, content: &str) -> Result<()> {
     let dir = path.parent().context("the path has no parent")?;
     std::fs::create_dir_all(dir).with_context(|| format!("cannot make {}", dir.display()))?;
-    let name = path.file_name().context("the path has no file name")?;
+    let (target, permissions) = if path.symlink_metadata().is_ok() {
+        let old = || -> std::io::Result<_> {
+            let target = path.canonicalize()?;
+            let permissions = target.metadata()?.permissions();
+            Ok((target, Some(permissions)))
+        };
+        old().with_context(|| format!("cannot read {}", path.display()))?
+    } else {
+        (path.to_path_buf(), None)
+    };
+    let dir = target.parent().context("the path has no parent")?;
+    let name = target.file_name().context("the path has no file name")?;
     let tmp = dir.join(format!(
         ".{}.tmp-{}",
         name.to_string_lossy(),
@@ -43,9 +55,12 @@ fn write_atomic(path: &Path, content: &str) -> Result<()> {
     ));
     let write = || -> std::io::Result<()> {
         let mut file = std::fs::File::create(&tmp)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, &target)
     };
     write().with_context(|| format!("cannot write {}", path.display()))
 }
@@ -99,4 +114,25 @@ pub fn run(check_only: bool, out: &mut impl Write) -> Result<bool> {
         }
     }
     Ok(complete)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn write_keeps_the_symlink_and_the_mode() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real.json");
+        let link = tmp.path().join("link.json");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, "new").unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        let mode = real.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 }
