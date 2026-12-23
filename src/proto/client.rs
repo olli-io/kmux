@@ -8,6 +8,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// The exit status of `kmux _daemon` when there is no tmux server.
+pub const NO_SERVER_STATUS: u8 = 3;
+
 pub struct Conn {
     stream: UnixStream,
 }
@@ -87,6 +90,9 @@ fn wait_for_daemon(tmux_socket: &Path, child: &mut Child) -> Result<Conn, ProtoE
         if let Ok(Some(status)) = child.try_wait()
             && !status.success()
         {
+            if status.code() == Some(NO_SERVER_STATUS.into()) {
+                return Err(ProtoError::NoServer);
+            }
             return Err(ProtoError::Start(format!("{status}, see daemon.log")));
         }
         std::thread::sleep(Duration::from_millis(20));

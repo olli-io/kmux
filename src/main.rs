@@ -65,9 +65,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let config = Config::load()?;
             // A terminal that is not a kitty window gets the tmux layout. A
             // tmux pane is not one, but it inherits `KITTY_WINDOW_ID`.
-            if config.layout == Layout::Kitty
-                && kitty::is_window()
-                && !tmux::inside(tmux.socket())
+            if config.layout == Layout::Kitty && kitty::is_window() && !tmux::inside(tmux.socket())
             {
                 // Make the UI session first: `kmux slot` in the split makes
                 // it too.
@@ -117,7 +115,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::RunDaemon) => {
             let _guard = init_log();
             // The standard error of the daemon is `/dev/null`.
-            daemon::run(tmux).inspect_err(|e| tracing::error!("the daemon stopped: {e:#}"))?;
+            if let Err(e) = daemon::run(tmux) {
+                tracing::error!("the daemon stopped: {e:#}");
+                if matches!(e.downcast_ref(), Some(tmux::TmuxError::ServerGone)) {
+                    return Ok(ExitCode::from(proto::client::NO_SERVER_STATUS));
+                }
+                return Err(e);
+            }
         }
         Some(Command::Notify) => notify(&tmux),
         Some(Command::Placeholder) => {

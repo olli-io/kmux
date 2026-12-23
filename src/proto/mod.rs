@@ -22,6 +22,8 @@ pub enum ProtoError {
     Connect(std::io::Error),
     #[error("cannot start the daemon: {0}")]
     Start(String),
+    #[error("no tmux server")]
+    NoServer,
     #[error("the daemon has a different version")]
     Restart,
     #[error("{0}")]
