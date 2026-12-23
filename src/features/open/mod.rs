@@ -38,8 +38,8 @@ pub fn ensure(tmux: &RealTmux) -> Result<()> {
         let sidebar = self_command(tmux.socket(), "_sidebar");
         apply(tmux, &[ui_session_cmd(&sidebar)]).context("cannot make the UI session")?;
     }
-    // Show the first agent of the list. The slot is empty only when no
-    // agent exists.
+    // An empty slot gets the first agent of the list. An agent on view or an
+    // open picker (a second terminal) stays.
     let first = Request::Show {
         agent: None,
         next: true,
@@ -47,10 +47,10 @@ pub fn ensure(tmux: &RealTmux) -> Result<()> {
         focus: false,
     };
     // The daemon knows the slot: with `kmux slot`, it is not in the snapshot.
-    let on_view = proto::client::connect_or_start(tmux.socket())
+    let in_use = proto::client::connect_or_start(tmux.socket())
         .and_then(|mut conn| conn.subscribe())
-        .is_ok_and(|published| published.on_view.is_some());
-    let request = if on_view { Request::Notify } else { first };
+        .is_ok_and(|published| published.on_view.is_some() || published.picker);
+    let request = if in_use { Request::Notify } else { first };
     match proto::call(tmux.socket(), &request) {
         Ok(()) | Err(proto::ProtoError::Daemon(_)) => {}
         Err(e) => return Err(e.into()),
