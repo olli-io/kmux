@@ -338,9 +338,7 @@ fn hide_and_a_second_pane_in_a_home_session() {
     let a = env.agent("claude", "a");
     env.open_ui();
     env.ok(&["show", &a]);
-    let mut wire = env.connect();
-    wire.send(r#"{"v":4,"type":"hide"}"#);
-    assert_eq!(wire.recv()["type"], "ok");
+    env.hide();
     env.wait("the empty slot", || env.on_view().is_empty());
     env.wait("no agent on view", || env.snapshot()["on_view"].is_null());
     env.wait("the placeholder text", || {

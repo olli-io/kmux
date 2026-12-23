@@ -9,7 +9,7 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ const PANE_DEBUG: &str = "#{session_name} #{window_id} #{pane_id} w=#{pane_width
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Env {
-    pub dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     pub socket: PathBuf,
     label: String,
 }
@@ -445,8 +445,4 @@ pub fn report(env: &Env, agent: &str, state: &str) {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
-}
-
-pub fn exists(path: &Path) -> bool {
-    path.exists()
 }
