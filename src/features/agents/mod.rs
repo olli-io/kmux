@@ -295,9 +295,7 @@ mod tests {
         old.session_name = home_session_name(Kind::Pi, &location, false);
         let snap = Snapshot {
             panes: vec![old.clone()],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         let cmd = new_session_cmd(&snap, &Config::default(), Kind::Pi, &location, false);
         assert_eq!(cmd.args[3], format!("{} (2)", old.session_name));

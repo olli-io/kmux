@@ -49,9 +49,7 @@ mod tests {
     fn warns_for_an_unknown_pane_in_the_slot() {
         let snap = Snapshot {
             panes: vec![sidebar("%1"), in_ui(pane("%2", "$ui", "@ui"))],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         assert_eq!(warnings(&snap), ["an unknown pane is in the slot"]);
     }
@@ -66,9 +64,7 @@ mod tests {
                 stand_in("%2", "$a"),
                 pane("%4", "$a", "@$a"),
             ],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         assert!(warnings(&snap).is_empty());
     }

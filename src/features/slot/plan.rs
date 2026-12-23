@@ -376,9 +376,7 @@ mod tests {
     fn snap(panes: Vec<Pane>) -> Snapshot {
         Snapshot {
             panes,
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         }
     }
 

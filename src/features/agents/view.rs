@@ -81,8 +81,7 @@ mod tests {
         let snap = Snapshot {
             panes: vec![sidebar("%1"), stand_in("%2", "$a"), a, b],
             clients: vec![client("$ui"), client("$a"), client("$b"), second],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         let agents = build(&snap, &mut Locations::default(), "host");
         assert_eq!(agents.len(), 2);

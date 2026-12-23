@@ -80,6 +80,8 @@ pub struct Client {
 pub struct Snapshot {
     pub panes: Vec<Pane>,
     pub clients: Vec<Client>,
+    /// The process id of the tmux server.
+    pub server_pid: String,
     /// The session ids in `@workmux_sidebar_optout_sessions`.
     pub workmux_optout: Vec<String>,
     /// The terminal of `kmux slot`, when one is registered with the daemon.
@@ -299,7 +301,8 @@ pub fn parse(output: &str) -> Snapshot {
                 tty: tty.to_string(),
                 session_id: session_id.to_string(),
             }),
-            ["O", optout] => {
+            ["O", pid, optout] => {
+                snapshot.server_pid = pid.to_string();
                 snapshot.workmux_optout = optout.split_whitespace().map(String::from).collect();
             }
             _ => {}
@@ -318,7 +321,7 @@ pub fn snapshot(tmux: &dyn Tmux) -> Result<Snapshot, TmuxError> {
             TmuxCmd::new([
                 "display-message",
                 "-p",
-                &format!("O{SEP}#{{{}}}", options::WORKMUX_OPTOUT),
+                &format!("O{SEP}#{{pid}}{SEP}#{{{}}}", options::WORKMUX_OPTOUT),
             ]),
         ],
     )?;
@@ -423,7 +426,7 @@ mod tests {
              P{s}$2{s}app{s}/home/u{s}@2{s}w{s}167{s}50{s}manual{s}%2{s}167{s}50{s}0{s}1{s}{s}slot{s}{s}{s}1{s}{s}{s}host\n\
              C{s}/dev/pts/3{s}/dev/pts/3{s}$1\n\
              C{s}/dev/pts/4{s}/dev/pts/4{s}$2\n\
-             O{s}$3 $9\n\
+             O{s}4711{s}$3 $9\n\
              garbage\n"
         );
         let snap = parse(&out);
@@ -451,6 +454,7 @@ mod tests {
         assert_eq!(snap.external_clients("$2"), 1);
         assert_eq!(snap.session_clients("$1"), 1);
         assert_eq!(snap.workmux_optout, ["$3", "$9"]);
+        assert_eq!(snap.server_pid, "4711");
         assert!(snap.slot_client().is_none());
 
         // With a terminal of `kmux slot`, its client gives the agent on view.

@@ -236,9 +236,7 @@ mod tests {
                 stand_in("%2", "$a"),
                 in_ui(agent("%3", "$a", A)),
             ],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         // No client on the UI session: nobody sees it.
         assert!(marks(&snap, &inbox, 500).is_empty());
@@ -262,9 +260,7 @@ mod tests {
                 agent("%3", "$a", A),
                 agent("%4", "$b", B),
             ],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         let cmds = marks(&snap, &inbox, 500);
         assert_eq!(cmds[0].args, ["rename-window", "-t", "@ui", "kmux [2!]"]);
@@ -285,9 +281,7 @@ mod tests {
         pane.seen = 150;
         let snap = Snapshot {
             panes: vec![pane],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
+            ..Default::default()
         };
         let mut agents = vec![Agent {
             id: id(A),

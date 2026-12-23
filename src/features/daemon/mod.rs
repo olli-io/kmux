@@ -70,6 +70,9 @@ struct Daemon {
     idle_since: Option<Instant>,
     sidebar_cmd: String,
     placeholder_cmd: String,
+    /// The command of the tmux hooks, and the tmux server that has them.
+    notify_cmd: String,
+    hooked_pid: String,
     /// The content of `<status dir>/panes`.
     pane_map: Option<agents::adopt::PaneMap>,
     /// The last result of the git worker.
@@ -135,6 +138,16 @@ impl Daemon {
             },
             &attach,
         )?;
+
+        // A new tmux server can come on the same socket before this daemon
+        // sees that the old one is gone.
+        if snap.server_pid != self.hooked_pid {
+            match install_hooks(&self.tmux, &self.notify_cmd) {
+                Ok(pid) => self.hooked_pid = pid,
+                Err(TmuxError::ServerGone) => return Err(TmuxError::ServerGone),
+                Err(e) => tracing::warn!("cannot install the tmux hooks: {e}"),
+            }
+        }
 
         let pane_map = agents::adopt::pane_map(&snap);
         if self.pane_map.as_ref() != Some(&pane_map) {
@@ -571,7 +584,15 @@ impl Daemon {
     }
 }
 
-/// `kmux _daemon`. Returns at once if a different daemon has the lock.
+/// Install the tmux hooks. Returns the process id of the tmux server.
+fn install_hooks(tmux: &RealTmux, notify: &str) -> Result<String, TmuxError> {
+    let mut cmds = hooks::install_cmds(notify);
+    cmds.push(TmuxCmd::new(["display-message", "-p", "#{pid}"]));
+    Ok(tmux_run(tmux, &cmds)?.trim().to_string())
+}
+
+/// `kmux _daemon`. Returns at once if a different daemon has the lock. With
+/// no tmux server, the error is `TmuxError::ServerGone`.
 pub fn run(tmux: RealTmux) -> Result<()> {
     // No terminal: a session of its own.
     let _ = nix::unistd::setsid();
@@ -599,15 +620,8 @@ pub fn run(tmux: RealTmux) -> Result<()> {
         Config::default()
     });
 
-    let notify = self_command(tmux.socket(), "_notify");
-    match tmux_run(&tmux, &hooks::install_cmds(&notify)) {
-        Ok(_) => {}
-        Err(TmuxError::ServerGone) => {
-            tracing::info!("no tmux server: stop");
-            return Ok(());
-        }
-        Err(e) => return Err(e.into()),
-    }
+    let notify_cmd = self_command(tmux.socket(), "_notify");
+    let hooked_pid = install_hooks(&tmux, &notify_cmd)?;
 
     let socket_path = proto::socket_path(tmux.socket());
     let listener = server::bind(&socket_path)?;
@@ -641,6 +655,8 @@ pub fn run(tmux: RealTmux) -> Result<()> {
     let mut daemon = Daemon {
         sidebar_cmd: self_command(tmux.socket(), "_sidebar"),
         placeholder_cmd: self_command(tmux.socket(), "_placeholder"),
+        notify_cmd,
+        hooked_pid,
         tmux,
         config,
         clients: HashMap::new(),
