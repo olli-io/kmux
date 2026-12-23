@@ -2,7 +2,8 @@
 //!
 //! Safety: each process gets `TMUX_TMPDIR` in a temporary directory and an
 //! explicit `KMUX_TMUX_SOCKET`, and `TMUX` is removed. A process can thus
-//! never reach the tmux server of the user, also not through a default.
+//! never reach the tmux server of the user, also not through a default. The
+//! kitty variables are removed: a test must not change the focus of the user.
 
 #![allow(dead_code)]
 
@@ -92,6 +93,8 @@ impl Env {
     fn apply(&self, cmd: &mut Command) {
         cmd.env_remove("TMUX")
             .env_remove("TMUX_PANE")
+            .env_remove("KITTY_LISTEN_ON")
+            .env_remove("KITTY_WINDOW_ID")
             .env("TMUX_TMPDIR", self.dir.path())
             .env("KMUX_TMUX_SOCKET", &self.socket)
             .env("XDG_RUNTIME_DIR", self.path("run"))

@@ -173,7 +173,16 @@ fn the_tile_shows_git_changes() {
     let env = Env::new();
     let dir = env.project("alpha");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let mut cmd = std::process::Command::new("git");
+        // A git hook sets `GIT_DIR` and others: they select a different repository.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(key);
+            }
+        }
+        let output = cmd
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .arg("-C")
             .arg(&dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
