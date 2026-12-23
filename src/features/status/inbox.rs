@@ -3,7 +3,7 @@
 use super::{StatusFile, make_private_dir, parse_state};
 use crate::domain::{AgentId, Status};
 use anyhow::Result;
-use notify::{RecursiveMode, Watcher};
+use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -109,14 +109,14 @@ impl Inbox {
 
 /// Watch the status directory. `on_change` runs on a thread of the watcher.
 /// Keep the returned watcher: the watch stops when it is dropped.
-pub fn watch(
-    dir: &Path,
-    on_change: impl Fn() + Send + 'static,
-) -> Result<notify::RecommendedWatcher> {
+pub fn watch(dir: &Path, on_change: impl Fn() + Send + 'static) -> Result<RecommendedWatcher> {
     make_private_dir(dir)?;
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        // A temporary file is not a change. Its rename to `*.json` is.
+    let handler = move |event: notify::Result<notify::Event>| {
         let relevant = match &event {
+            // The daemon reads the files on each change: if a read were a
+            // change, the daemon would never be idle.
+            Ok(event) if matches!(event.kind, EventKind::Access(_)) => false,
+            // A temporary file is not a change. Its rename to `*.json` is.
             Ok(event) => event
                 .paths
                 .iter()
@@ -126,7 +126,9 @@ pub fn watch(
         if relevant {
             on_change();
         }
-    })?;
+    };
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut watcher = RecommendedWatcher::new(handler, config)?;
     watcher.watch(dir, RecursiveMode::NonRecursive)?;
     Ok(watcher)
 }
@@ -190,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn watcher_reports_a_new_status_file() {
+    fn watcher_reports_a_new_status_file_but_not_a_read() {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let _watcher = watch(tmp.path(), move || {
@@ -199,5 +201,8 @@ mod tests {
         .unwrap();
         write_status(tmp.path(), &id("claude:/a"), "working", 1).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        while rx.recv_timeout(Duration::from_millis(200)).is_ok() {}
+        Inbox::new(tmp.path().to_path_buf()).rescan();
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
     }
 }
