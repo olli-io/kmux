@@ -32,7 +32,10 @@ pub struct App {
     pub offset: usize,
     /// The row of the first tile on the screen.
     pub top: u16,
+    /// The number of tiles that the screen has room for.
+    pub visible: usize,
     last_move: Option<Instant>,
+    focused: bool,
     pub mode: Mode,
     /// The last error of a request.
     pub message: Option<String>,
@@ -50,7 +53,9 @@ impl Default for App {
             cursor: 0,
             offset: 0,
             top: 0,
+            visible: 0,
             last_move: None,
+            focused: true,
             mode: Mode::Normal,
             message: None,
             icons: IconStyle::default(),
@@ -98,6 +103,7 @@ impl App {
     }
 
     pub fn set_snapshot(&mut self, snapshot: Option<SnapshotMsg>, now: Instant) {
+        let old_on_view = self.on_view().cloned();
         self.snapshot = snapshot;
         if let Mode::ConfirmStop(id) = &self.mode
             && !self.order_source().iter().any(|a| &a.id == id)
@@ -105,6 +111,10 @@ impl App {
             self.mode = Mode::Normal;
         }
         self.reorder(now);
+        // `Enter` moves the focus before the snapshot with the new agent arrives.
+        if !self.focused && self.on_view() != old_on_view.as_ref() {
+            self.cursor_to_on_view();
+        }
     }
 
     fn order_source(&self) -> &[Agent] {
@@ -113,6 +123,10 @@ impl App {
 
     /// Compute the order again. The cursor stays on its agent.
     pub fn reorder(&mut self, now: Instant) {
+        // Keep the order while the daemon restarts, else the cursor is lost.
+        if self.snapshot.is_none() {
+            return;
+        }
         let selected = self.order.get(self.cursor).cloned();
         let mut sorted = self.order_source().to_vec();
         sort_agents(&mut sorted);
@@ -141,11 +155,16 @@ impl App {
 
     /// The sidebar got or lost the focus: the cursor goes to the agent on
     /// view, which is the agent that the user comes from or goes to.
-    pub fn focus_changed(&mut self) {
+    pub fn focus_changed(&mut self, focused: bool) {
+        self.focused = focused;
+        self.cursor_to_on_view();
+    }
+
+    fn cursor_to_on_view(&mut self) {
         if self.mode != Mode::Normal {
             return;
         }
-        let on_view = self.snapshot.as_ref().and_then(|s| s.on_view.as_ref());
+        let on_view = self.on_view();
         if let Some(index) = on_view.and_then(|id| self.order.iter().position(|o| o == id)) {
             self.cursor = index;
         }
@@ -185,6 +204,10 @@ impl App {
             }
             Mode::Normal => {}
         }
+        // `command` gives nothing when no agent is selected.
+        if matches!(key.code, KeyCode::Char(c) if self.keys.contains_key(&c)) {
+            return None;
+        }
         match action(key)? {
             Action::Down => self.move_to(self.cursor + 1, now),
             Action::Up => self.move_to(self.cursor.saturating_sub(1), now),
@@ -217,8 +240,9 @@ impl App {
         if row % TILE_PITCH == TILE_PITCH - 1 {
             return None;
         }
-        let index = self.offset + row / TILE_PITCH;
-        if index >= self.order.len() {
+        let tile = row / TILE_PITCH;
+        let index = self.offset + tile;
+        if tile >= self.visible || index >= self.order.len() {
             return None;
         }
         self.move_to(index, now);
@@ -323,6 +347,20 @@ pub mod tests {
     }
 
     #[test]
+    fn the_cursor_stays_when_the_daemon_restarts() {
+        let now = Instant::now();
+        let snap = snapshot(vec![agent("a", None, 0), agent("b", None, 0)]);
+        let mut app = App::default();
+        app.set_snapshot(Some(snap.clone()), now);
+        app.cursor = 1;
+        app.set_snapshot(None, now);
+        app.reorder(now);
+        assert!(app.selected().is_none());
+        app.set_snapshot(Some(snap), now);
+        assert_eq!(app.selected().unwrap().project, "b");
+    }
+
+    #[test]
     fn keys_make_requests() {
         let now = Instant::now();
         let mut app = App::default();
@@ -408,11 +446,49 @@ pub mod tests {
             Some(snapshot(vec![agent("a", None, 0), agent("b", None, 0)])),
             now,
         );
+        app.visible = 2;
         assert!(app.click(3, now).is_none(), "the line between two tiles");
         assert!(app.click(9, now).is_none(), "below the last tile");
         let request = app.click(4, now);
         assert_eq!(app.cursor, 1);
         assert!(matches!(request, Some(Request::Show { focus: true, .. })));
+    }
+
+    #[test]
+    fn a_click_below_the_visible_tiles_does_nothing() {
+        let now = Instant::now();
+        let mut app = App::default();
+        let agents = ["a", "b", "c"].map(|name| agent(name, None, 0)).to_vec();
+        app.set_snapshot(Some(snapshot(agents)), now);
+        app.visible = 1;
+        assert_eq!(app.click(4, now), None);
+        assert_eq!(app.cursor, 0);
+    }
+
+    #[test]
+    fn the_cursor_follows_the_agent_on_view_with_no_focus() {
+        let now = Instant::now();
+        let on_view = |name: &str| {
+            let mut snap = snapshot(vec![agent("a", None, 0), agent("b", None, 0)]);
+            snap.on_view = Some(
+                snap.agents
+                    .iter()
+                    .find(|a| a.project == name)
+                    .unwrap()
+                    .id
+                    .clone(),
+            );
+            Some(snap)
+        };
+        let mut app = App::default();
+        app.set_snapshot(on_view("a"), now);
+        app.key(key('j'), now);
+        app.set_snapshot(on_view("a"), now);
+        assert_eq!(app.cursor, 1, "the user moves the cursor");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), now);
+        app.focus_changed(false);
+        app.set_snapshot(on_view("b"), now);
+        assert_eq!(app.selected().unwrap().project, "b");
     }
 
     #[test]
@@ -427,6 +503,9 @@ pub mod tests {
         );
         let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
         assert_eq!(app.command(g), None, "no agent");
+        let a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+        app.keys.insert('a', app.keys[&'g'].clone());
+        assert_eq!(app.key(a, Instant::now()), None, "not the built-in action");
         app.set_snapshot(Some(snapshot(vec![agent("a", None, 0)])), Instant::now());
         assert_eq!(
             app.command(g),

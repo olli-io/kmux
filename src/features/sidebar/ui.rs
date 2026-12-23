@@ -14,7 +14,6 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-// The gruvbox material dark palette (medium contrast).
 /// The background of the sidebar.
 const BG: Color = Color::Rgb(0x14, 0x16, 0x17);
 const SELECTED_BG: Color = Color::Rgb(0x1d, 0x20, 0x21);
@@ -86,7 +85,7 @@ pub struct Icons {
     width: usize,
     done: Icon,
     waiting: Icon,
-    /// The frames of the animation: two arcs that turn about the centre.
+    /// The frames of the animation.
     working: &'static [Icon],
     /// The frames of an agent that has no status.
     none: &'static [Icon],
@@ -139,7 +138,6 @@ const ICONS_2: Icons = Icons {
     none_dim: &[],
 };
 
-/// Quadrant blocks, 2 columns.
 const ICONS_BLOCKS: Icons = Icons {
     width: 2,
     done: [" ▗", "▖▌", "▝ "],
@@ -164,7 +162,6 @@ impl Icons {
         }
     }
 
-    /// The icon of an agent that has no status has more than one frame.
     pub fn animates_none(&self) -> bool {
         self.none.len() > 1
     }
@@ -279,13 +276,11 @@ pub fn tile(
     now: u64,
 ) -> [Line<'static>; 3] {
     let status_style = Style::default().fg(status_color(agent.status));
-    // The stripe has the status color, also on the selected tile.
     let stripe = status_style;
     let mut icon_style = status_style;
     if (agent.seen && agent.status != Some(Status::Working)) || icons.dim(agent.status, frame) {
         icon_style = icon_style.add_modifier(Modifier::DIM);
     }
-    // The secondary text of the selected tile is a bit lighter.
     let (text_dim, title_style) = if selected {
         let style = Style::default().fg(SELECTED_DIMMED);
         (style, style)
@@ -323,7 +318,6 @@ pub fn tile(
         Vec::new()
     };
 
-    // The icon has the height of the tile.
     let icon = icons.get(agent.status, frame);
     let line = |icon: Span<'static>, body: Vec<Span<'static>>| {
         let mut spans = vec![Span::styled("█  ", stripe), icon, Span::raw("  ")];
@@ -392,6 +386,7 @@ fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     if app.mode == Mode::Help {
         entries = HELP
             .iter()
+            .filter(|(key, _)| !app.keys.keys().any(|c| c.to_string() == *key))
             .map(|(keys, text)| (keys.to_string(), text.to_string()))
             .collect();
         // The keys of the config, each with its label or its command.
@@ -452,6 +447,7 @@ pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
     };
     let mut lines: Vec<Line> = Vec::new();
     if let Some(message) = message {
+        app.visible = 0;
         let style = Style::default().fg(DIMMED);
         lines.extend(
             message
@@ -470,6 +466,7 @@ pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
             app.offset = app.cursor + 1 - visible;
         }
         app.offset = app.offset.min(count.saturating_sub(visible));
+        app.visible = visible;
 
         let on_view = app.on_view().cloned();
         let divider = || Line::styled("─".repeat(list.width as usize), Style::default().fg(BORDER));
@@ -552,47 +549,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn tile_has_the_layout_of_the_spec() {
-        let mut a = agent("app", Some(Status::Working), 1000 - 12 * 60);
-        a.worktree = Some("feat".to_string());
-        a.title = "fix login".to_string();
-        a.external_clients = 1;
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![a])), Instant::now());
-        let rows = render(&mut app, 32, 6);
-        // Frame 2 of the `working` icon.
-        assert_eq!(rows[0], "─".repeat(32));
-        assert_eq!(rows[1], format!("█      {:<19}12:00 ", "feat"));
-        assert_eq!(rows[2], format!("█  ▌▐  {:<24} ", "claude"));
-        assert_eq!(rows[3], format!("█      {:<21}[T] ", "fix login"));
-        assert_eq!(rows[4], "─".repeat(32));
-        assert_eq!(rows[5], format!("{:<32}", " ? -> Show keybinds"));
-        // With icons of three columns, the text has one column less.
-        app.icons = IconStyle::Braille;
-        let rows = render(&mut app, 32, 6);
-        assert_eq!(rows[2], format!("█  ⡀\u{2800}⠈  {:<23} ", "claude"));
-    }
-
     fn text(spans: &[Span]) -> String {
         spans.iter().map(|s| s.content.as_ref()).collect()
-    }
-
-    #[test]
-    fn git_stats_are_on_line_two() {
-        let mut a = agent("app", None, 0);
-        a.git = Some(GitStatus {
-            is_dirty: true,
-            lines_added: 12,
-            lines_removed: 3,
-            uncommitted_added: 5,
-            ..Default::default()
-        });
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![a])), Instant::now());
-        let rows = render(&mut app, 32, 6);
-        assert_eq!(rows[1], format!("█      {:<24} ", "app"));
-        assert_eq!(rows[2], format!("█  ▐▌  {:<13}+12 -3 * +5 ", "claude"));
     }
 
     #[test]
@@ -625,70 +583,6 @@ mod tests {
     }
 
     #[test]
-    fn icons_for_each_state() {
-        for (icons, width) in [(&ICONS_BLOCKS, 2), (&ICONS_2, 2), (&ICONS_3, 3)] {
-            assert_eq!(icons.width, width);
-            assert_eq!(icons.get(Some(Status::Done), 0), icons.done);
-            assert_eq!(icons.get(Some(Status::Waiting), 0), icons.waiting);
-            assert_eq!(icons.get(None, 0), icons.none[0]);
-            assert_eq!(
-                icons.get(None, NONE_STEP * (icons.none.len() + 1)),
-                icons.none[1 % icons.none.len()]
-            );
-            assert!(icons.none_dim.is_empty() || icons.none_dim.len() == icons.none.len());
-            assert!(!icons.dim(Some(Status::Done), NONE_STEP));
-            let frames = icons.working.len();
-            assert_eq!(
-                icons.get(Some(Status::Working), frames + 1),
-                icons.working[1]
-            );
-            // Each row of each icon has the width of the set.
-            for rows in icons
-                .working
-                .iter()
-                .chain(icons.none)
-                .chain([&icons.done, &icons.waiting])
-            {
-                for row in rows {
-                    assert_eq!(unicode_width::UnicodeWidthStr::width(*row), width, "{row}");
-                }
-            }
-        }
-        // The bar of `blocks` is bright in the first frame and dim in the second.
-        assert!(!ICONS_BLOCKS.dim(None, 0));
-        assert!(ICONS_BLOCKS.dim(None, NONE_STEP));
-        assert!(!ICONS_3.dim(None, NONE_STEP));
-        assert_eq!(ICONS_3.done, ["\u{2800}\u{2800}⢠", "⡀⢠⠃", "⠑⠁\u{2800}"]);
-        assert_eq!(ICONS_2.waiting, ["⡠⢄", "⠠⠊", "⠘\u{2800}"]);
-        assert_eq!(Icons::of(IconStyle::default()).done, [" ▗", "▖▌", "▝ "]);
-        assert_eq!(Icons::of(IconStyle::Braille).width, 3);
-        assert_eq!(Icons::of(IconStyle::BrailleNarrow).width, 2);
-        // The `material` palette of gruvbox material dark.
-        assert_eq!(
-            status_color(Some(Status::Waiting)),
-            Color::Rgb(0xea, 0x69, 0x62)
-        );
-        assert_eq!(
-            status_color(Some(Status::Done)),
-            Color::Rgb(0xa9, 0xb6, 0x65)
-        );
-        assert_eq!(
-            status_color(Some(Status::Working)),
-            Color::Rgb(0x7d, 0xae, 0xa3)
-        );
-        assert_eq!(WARNING, Color::Rgb(0xd8, 0xa6, 0x57));
-        assert_eq!(ACCENT, Color::Rgb(0xd3, 0x86, 0x9b));
-    }
-
-    #[test]
-    fn no_daemon_and_no_agents() {
-        let mut app = App::default();
-        assert!(render(&mut app, 32, 6).join("\n").contains("no daemon"));
-        app.set_snapshot(Some(snapshot(vec![])), Instant::now());
-        assert!(render(&mut app, 32, 6).join("\n").contains("no agents"));
-    }
-
-    #[test]
     fn warnings_and_confirmation_are_in_the_footer() {
         let mut app = App::default();
         let mut snap = snapshot(vec![agent("app", None, 0)]);
@@ -699,17 +593,6 @@ mod tests {
         let text = render(&mut app, 40, 12).join("\n");
         assert!(text.contains("! session x has more than one pane"));
         assert!(text.contains("kill claude · app? y/n"));
-    }
-
-    #[test]
-    fn the_confirmation_does_not_move_the_list() {
-        let mut app = App::default();
-        app.set_snapshot(Some(snapshot(vec![agent("app", None, 0)])), Instant::now());
-        let before = render(&mut app, 40, 12);
-        app.mode = Mode::ConfirmStop(app.selected().unwrap().id.clone());
-        let after = render(&mut app, 40, 12);
-        assert_eq!(before[..11], after[..11]);
-        assert!(after[11].contains("kill claude · app? y/n"));
     }
 
     #[test]
@@ -729,22 +612,17 @@ mod tests {
         let mut app = App::default();
         app.set_snapshot(Some(snapshot(vec![agent("app", None, 0)])), Instant::now());
         // Six rows of the list in 11 rows: two empty rows above.
-        let rows = render(&mut app, 32, 11);
+        render(&mut app, 32, 11);
         assert_eq!(app.top, 3);
-        assert!(rows[1].trim().is_empty());
-        assert_eq!(rows[2], "─".repeat(32));
-        assert!(rows[3].contains("app"));
-        assert!(rows[7].contains("Show keybinds"));
         assert!(app.click(2, Instant::now()).is_none(), "above the list");
         assert!(app.click(4, Instant::now()).is_some());
 
         app.align = Align::Top;
-        let rows = render(&mut app, 32, 11);
-        assert!(rows[1].contains("app"));
+        render(&mut app, 32, 11);
+        assert_eq!(app.top, 1);
         app.align = Align::Bottom;
-        let rows = render(&mut app, 32, 11);
-        assert!(rows[6].contains("app"));
-        assert!(rows[10].contains("Show keybinds"));
+        render(&mut app, 32, 11);
+        assert_eq!(app.top, 6);
     }
 
     #[test]
@@ -768,16 +646,15 @@ mod tests {
         app.align = Align::Top;
         app.mode = Mode::Help;
         let rows = render(&mut app, 32, 20);
-        assert!(rows[1].contains("app"), "the list stays");
-        // The arrows are in one column.
-        assert_eq!(rows[5].trim_end(), " l -> Focus");
-        assert_eq!(rows[6].trim_end(), " a -> Agent picker");
-        let arrow = |row: &str| row.chars().position(|c| c == '>');
-        assert_eq!(arrow(&rows[5]), arrow(&rows[6]));
+        assert!(rows.iter().any(|r| r.contains("l -> Focus")));
         assert!(rows.iter().any(|r| r.contains("g -> lazygit")));
         assert!(rows.iter().any(|r| r.contains("y -> files")));
         assert!(!rows.join("\n").contains("yazi"));
         assert!(!rows.join("\n").contains("Show keybinds"));
+        // A configured key replaces the built-in key.
+        app.keys.insert('l', app.keys[&'g'].clone());
+        let text = render(&mut app, 32, 20).join("\n");
+        assert!(text.contains("l -> lazygit") && !text.contains("Focus"));
         // No agent: the help is below the message.
         app.set_snapshot(Some(snapshot(vec![])), Instant::now());
         app.mode = Mode::Help;

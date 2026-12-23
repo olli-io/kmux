@@ -2,7 +2,7 @@
 
 use crate::domain::{AgentId, Kind, Location};
 use crate::proto::{self, Request};
-use crate::tmux::{RealTmux, snapshot::snapshot};
+use crate::tmux::{RealTmux, Snapshot, TmuxError, snapshot::snapshot};
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
@@ -12,19 +12,24 @@ pub fn run(tmux: &RealTmux, kind: Kind, dir: Option<&Path>) -> Result<()> {
         None => std::env::current_dir().context("no current directory")?,
     };
     let id = AgentId::new(kind, &Location::resolve(&dir)?.dir);
-    let snap = snapshot(tmux).map_err(|_| anyhow::anyhow!("no agent {id}"))?;
-    let pane = snap.agent(&id).with_context(|| format!("no agent {id}"))?;
-    let home = snap.home_session(pane).to_string();
+    let read = || match snapshot(tmux) {
+        Err(TmuxError::ServerGone) => Ok(Snapshot::default()),
+        other => other,
+    };
+    let no_agent = || format!("no agent {id}");
+    let mut snap = read()?;
     // The agent pane is in the UI window: the daemon sends it home first.
-    if pane.ui {
+    if snap.agent(&id).with_context(no_agent)?.ui {
         proto::call(
             tmux.socket(),
             &Request::Hide {
                 agent: Some(id.clone()),
             },
         )?;
+        snap = read()?;
     }
-    let status = tmux.attach(&home)?;
+    let pane = snap.agent(&id).with_context(no_agent)?;
+    let status = tmux.attach(snap.home_session(pane))?;
     if !status.success() {
         bail!("tmux cannot attach to the session of {id}");
     }

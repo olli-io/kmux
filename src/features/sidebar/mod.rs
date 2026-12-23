@@ -8,18 +8,17 @@ pub mod keymap;
 pub mod ui;
 
 use crate::domain::now_secs;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use app::App;
 use client::Event;
 use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind,
+    Event as TermEvent,
 };
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// One spinner frame.
 const SPIN: Duration = Duration::from_millis(100);
 /// The elapsed times are drawn again after this time: they show seconds.
 const CLOCK: Duration = Duration::from_secs(1);
@@ -63,26 +62,25 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                     app.message = Some(message);
                     None
                 }
-                Ok(Event::Input(TermEvent::Key(key))) if key.kind == KeyEventKind::Press => {
-                    match app.command(key) {
-                        Some((command, dir, pane)) => {
-                            app.message = None;
-                            client::run(command, dir, pane, tx.clone());
-                            None
-                        }
-                        None => app.key(key, Instant::now()),
+                Ok(Event::Input(TermEvent::Key(key))) => match app.command(key) {
+                    Some((command, dir, pane)) => {
+                        app.message = None;
+                        client::run(command, dir, pane, tx.clone());
+                        None
                     }
+                    None => app.key(key, Instant::now()),
+                },
+                Ok(Event::Input(TermEvent::Mouse(mouse))) => app.click(mouse.row, Instant::now()),
+                Ok(Event::Input(TermEvent::FocusGained)) => {
+                    app.focus_changed(true);
+                    None
                 }
-                Ok(Event::Input(TermEvent::Mouse(mouse)))
-                    if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
-                {
-                    app.click(mouse.row, Instant::now())
-                }
-                Ok(Event::Input(TermEvent::FocusGained | TermEvent::FocusLost)) => {
-                    app.focus_changed();
+                Ok(Event::Input(TermEvent::FocusLost)) => {
+                    app.focus_changed(false);
                     None
                 }
                 Ok(Event::Input(_)) => None,
+                Ok(Event::InputFailed(e)) => return Err(e).context("cannot read the terminal"),
                 Err(RecvTimeoutError::Timeout) => {
                     app.reorder(Instant::now());
                     None
