@@ -188,6 +188,7 @@ impl Daemon {
             warnings: slot::warnings(&snap),
             agents,
             picker: self.picker.is_some(),
+            slot_terminal: self.slot_term().is_some(),
         };
         if next != self.published {
             self.published = SnapshotMsg {

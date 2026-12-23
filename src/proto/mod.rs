@@ -109,6 +109,9 @@ pub struct SnapshotMsg {
     /// The slot must show the picker.
     #[serde(default)]
     pub picker: bool,
+    /// The slot is the terminal of `kmux slot`.
+    #[serde(default)]
+    pub slot_terminal: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -215,7 +218,7 @@ mod tests {
         let json = String::from_utf8(encode(&msg).unwrap()).unwrap();
         assert_eq!(
             json,
-            r#"{"v":5,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false}"#
+            r#"{"v":5,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false,"slot_terminal":false}"#
         );
         assert_eq!(decode_response(json.as_bytes()).unwrap(), msg);
     }

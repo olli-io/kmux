@@ -27,8 +27,9 @@ pub fn ui_session_cmd(sidebar_command: &str) -> TmuxCmd {
     )
 }
 
-/// Make the UI session if it does not exist, and start the daemon.
-pub fn ensure(tmux: &RealTmux) -> Result<()> {
+/// Make the UI session if it does not exist, and start the daemon. Returns
+/// true if a terminal of `kmux slot` is the slot.
+pub fn ensure(tmux: &RealTmux) -> Result<bool> {
     let snap = match snapshot(tmux) {
         Ok(snap) => snap,
         Err(TmuxError::ServerGone) => Snapshot::default(),
@@ -47,19 +48,20 @@ pub fn ensure(tmux: &RealTmux) -> Result<()> {
         focus: false,
     };
     // The daemon knows the slot: with `kmux slot`, it is not in the snapshot.
-    let in_use = proto::client::connect_or_start(tmux.socket())
+    let published = proto::client::connect_or_start(tmux.socket())
         .and_then(|mut conn| conn.subscribe())
-        .is_ok_and(|published| published.on_view.is_some() || published.picker);
+        .unwrap_or_default();
+    let in_use = published.on_view.is_some() || published.picker;
     let request = if in_use { Request::Notify } else { first };
     match proto::call(tmux.socket(), &request) {
         Ok(()) | Err(proto::ProtoError::Daemon(_)) => {}
         Err(e) => return Err(e.into()),
     }
-    Ok(())
+    Ok(published.slot_terminal)
 }
 
-pub fn run(tmux: &RealTmux) -> Result<()> {
-    ensure(tmux)?;
+/// Attach or switch-client to the UI session.
+pub fn attach(tmux: &RealTmux) -> Result<()> {
     let snap = snapshot(tmux)?;
     let ui = snap.ui().context("the UI session is gone")?;
     let status = tmux.attach(ui.session_id)?;

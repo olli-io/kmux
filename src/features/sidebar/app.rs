@@ -276,10 +276,8 @@ pub mod tests {
     pub fn snapshot(agents: Vec<Agent>) -> SnapshotMsg {
         SnapshotMsg {
             rev: 1,
-            on_view: None,
-            warnings: vec![],
             agents,
-            picker: false,
+            ..Default::default()
         }
     }
 

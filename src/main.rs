@@ -63,16 +63,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         None => {
             let config = Config::load()?;
+            // Before the split: `kmux slot` in it makes the UI session too.
+            let slot_terminal = open::ensure(&tmux)?;
             // A terminal that is not a kitty window gets the tmux layout. A
             // tmux pane is not one, but it inherits `KITTY_WINDOW_ID`.
-            if config.layout == Layout::Kitty && kitty::is_window() && !tmux::inside(tmux.socket())
+            if config.layout == Layout::Kitty
+                && !slot_terminal
+                && kitty::is_window()
+                && !tmux::inside(tmux.socket())
             {
-                // Make the UI session first: `kmux slot` in the split makes
-                // it too.
-                open::ensure(&tmux)?;
                 kitty::launch(tmux.socket(), config.sidebar.width)?;
             }
-            open::run(&tmux)?;
+            open::attach(&tmux)?;
         }
         Some(Command::New { kind, dir, sandbox }) => {
             let id = agents::launch(&tmux, &Config::load()?, kind, dir.as_deref(), sandbox)?;
