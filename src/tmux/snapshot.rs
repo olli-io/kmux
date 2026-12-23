@@ -15,6 +15,8 @@ pub enum Role {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pane {
     pub session_id: String,
+    /// The other sessions that have the window of this pane.
+    pub other_sessions: Vec<String>,
     pub session_name: String,
     /// The start directory of the session.
     pub session_path: String,
@@ -51,6 +53,10 @@ impl Pane {
     /// A live pane of an agent.
     pub fn is_agent(&self) -> bool {
         self.agent.is_some() && self.role.is_none() && !self.dead
+    }
+
+    fn in_session(&self, session_id: &str) -> bool {
+        self.session_id == session_id || self.other_sessions.iter().any(|s| s == session_id)
     }
 
     pub fn is_slot(&self) -> bool {
@@ -155,7 +161,7 @@ impl Snapshot {
     pub fn on_view(&self) -> Option<&Pane> {
         if self.slot_tty.is_some() {
             let client = self.slot_client()?;
-            return self.agents().find(|p| p.session_id == client.session_id);
+            return self.agents().find(|p| p.in_session(&client.session_id));
         }
         self.ui()?.slot().filter(|p| p.is_agent())
     }
@@ -169,19 +175,27 @@ impl Snapshot {
         }
     }
 
+    /// The clients of a session, and of the other sessions that have one of
+    /// its windows.
+    fn clients_of(&self, session_id: &str) -> impl Iterator<Item = &Client> {
+        self.clients.iter().filter(move |c| {
+            c.session_id == session_id
+                || self
+                    .panes
+                    .iter()
+                    .any(|p| p.session_id == session_id && p.in_session(&c.session_id))
+        })
+    }
+
     pub fn session_clients(&self, session_id: &str) -> u32 {
-        self.clients
-            .iter()
-            .filter(|c| c.session_id == session_id)
-            .count() as u32
+        self.clients_of(session_id).count() as u32
     }
 
     /// The clients of a session, without the client of the slot.
     pub fn external_clients(&self, session_id: &str) -> u32 {
         let slot = self.slot_client().map(|c| c.name.as_str());
-        self.clients
-            .iter()
-            .filter(|c| c.session_id == session_id && Some(c.name.as_str()) != slot)
+        self.clients_of(session_id)
+            .filter(|c| Some(c.name.as_str()) != slot)
             .count() as u32
     }
 }
@@ -249,33 +263,42 @@ pub fn parse(output: &str) -> Snapshot {
                 workmux_role,
                 sandbox,
                 title,
-            ] => snapshot.panes.push(Pane {
-                session_id: session_id.to_string(),
-                session_name: session_name.to_string(),
-                session_path: session_path.to_string(),
-                window_id: window_id.to_string(),
-                window_name: window_name.to_string(),
-                window_width: window_width.parse().unwrap_or(0),
-                window_height: window_height.parse().unwrap_or(0),
-                window_manual: *window_size == "manual",
-                id: id.to_string(),
-                tty: tty.to_string(),
-                width: width.parse().unwrap_or(0),
-                height: height.parse().unwrap_or(0),
-                dead: *dead == "1",
-                active: *active == "1",
-                agent: AgentId::parse(agent).ok(),
-                role: match *role {
-                    options::ROLE_SIDEBAR => Some(Role::Sidebar),
-                    options::ROLE_SLOT | options::ROLE_SLOT_OLD => Some(Role::Slot),
-                    _ => None,
-                },
-                seen: seen.parse().unwrap_or(0),
-                ui: *ui == "1",
-                workmux_sidebar: *workmux_role == "sidebar",
-                sandbox: (!sandbox.is_empty()).then(|| sandbox.to_string()),
-                title: title.to_string(),
-            }),
+            ] => {
+                // tmux lists a pane one time for each session that has its
+                // window (a session group, `link-window`).
+                if let Some(pane) = snapshot.panes.iter_mut().find(|p| p.id == *id) {
+                    pane.other_sessions.push(session_id.to_string());
+                    continue;
+                }
+                snapshot.panes.push(Pane {
+                    session_id: session_id.to_string(),
+                    other_sessions: Vec::new(),
+                    session_name: session_name.to_string(),
+                    session_path: session_path.to_string(),
+                    window_id: window_id.to_string(),
+                    window_name: window_name.to_string(),
+                    window_width: window_width.parse().unwrap_or(0),
+                    window_height: window_height.parse().unwrap_or(0),
+                    window_manual: *window_size == "manual",
+                    id: id.to_string(),
+                    tty: tty.to_string(),
+                    width: width.parse().unwrap_or(0),
+                    height: height.parse().unwrap_or(0),
+                    dead: *dead == "1",
+                    active: *active == "1",
+                    agent: AgentId::parse(agent).ok(),
+                    role: match *role {
+                        options::ROLE_SIDEBAR => Some(Role::Sidebar),
+                        options::ROLE_SLOT | options::ROLE_SLOT_OLD => Some(Role::Slot),
+                        _ => None,
+                    },
+                    seen: seen.parse().unwrap_or(0),
+                    ui: *ui == "1",
+                    workmux_sidebar: *workmux_role == "sidebar",
+                    sandbox: (!sandbox.is_empty()).then(|| sandbox.to_string()),
+                    title: title.to_string(),
+                });
+            }
             ["C", name, tty, session_id, activity] => snapshot.clients.push(Client {
                 name: name.to_string(),
                 tty: tty.to_string(),
@@ -316,6 +339,7 @@ pub mod fixture {
     pub fn pane(id: &str, session: &str, window: &str) -> Pane {
         Pane {
             session_id: session.to_string(),
+            other_sessions: Vec::new(),
             session_name: format!("name-{session}"),
             session_path: String::new(),
             window_id: window.to_string(),
@@ -443,5 +467,29 @@ mod tests {
         assert_eq!(snap.slot_client().unwrap().name, "/dev/pts/4");
         assert_eq!(snap.external_clients("$2"), 0);
         assert!(snap.on_view().is_none());
+    }
+
+    #[test]
+    fn a_pane_in_two_sessions_has_one_row() {
+        let s = SEP;
+        let row = |session: &str, id: &str, role: &str| {
+            format!(
+                "P{s}{session}{s}n{s}/{s}@1{s}kmux{s}200{s}50{s}latest{s}{id}{s}{s}32{s}50{s}0{s}1{s}{s}{role}{s}{s}1{s}{s}{s}host\n"
+            )
+        };
+        let snap = parse(
+            &[
+                row("$1", "%1", "sidebar"),
+                row("$1", "%2", "slot"),
+                row("$9", "%1", "sidebar"),
+                row("$9", "%2", "slot"),
+                format!("C{s}a{s}a{s}$9{s}0\n"),
+            ]
+            .concat(),
+        );
+        assert_eq!(snap.panes.len(), 2);
+        assert_eq!(snap.ui().unwrap().slot().unwrap().id, "%2");
+        assert_eq!(snap.session_clients("$1"), 1);
+        assert_eq!(snap.external_clients("$1"), 1);
     }
 }
