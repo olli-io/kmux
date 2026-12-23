@@ -108,12 +108,10 @@ pub fn write_status(dir: &Path, id: &AgentId, state: &str, ts: u64) -> Result<()
     Ok(())
 }
 
-/// The seen time of an agent pane is later than the status time.
 fn is_seen(seen: u64, status_ts: u64) -> bool {
     seen > status_ts
 }
 
-/// Put the status of each agent into the published list.
 pub fn merge(agents: &mut [Agent], snap: &Snapshot, inbox: &Inbox) {
     for agent in agents {
         if let Some(entry) = inbox.get(&agent.id) {

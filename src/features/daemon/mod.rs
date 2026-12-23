@@ -5,8 +5,9 @@
 //!   -> snapshot -> merge status files -> plan -> apply -> publish if changed
 //! ```
 //!
-//! It keeps no private state: everything comes from tmux options and status
-//! files. The maps here are caches of them.
+//! The state comes from tmux options and status files, and the maps here are
+//! caches of them. Only the clients and the picker are private state: a new
+//! daemon starts without them.
 
 pub mod hooks;
 pub mod server;
@@ -76,7 +77,6 @@ struct Daemon {
     git_tx: Sender<Vec<PathBuf>>,
     /// The directories that the git worker has.
     git_dirs: Vec<PathBuf>,
-    /// Not in tmux: a new daemon starts with no picker.
     picker: Option<Picker>,
     /// A pass was done. The main loop resets it before a request.
     passed: bool,
@@ -98,7 +98,6 @@ impl Daemon {
         }
     }
 
-    /// The connection and the terminal of `kmux slot`.
     fn slot_term(&self) -> Option<(&UnixStream, &SlotTerm)> {
         self.clients
             .values()

@@ -160,7 +160,6 @@ mod tests {
             r#"{"agent":"claude:/c","status":"done","ts":1}"#,
         )
         .unwrap();
-        // An unknown status.
         std::fs::write(
             tmp.path()
                 .join(format!("{}.json", id("claude:/d").file_stem())),

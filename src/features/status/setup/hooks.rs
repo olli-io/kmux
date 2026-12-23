@@ -42,7 +42,6 @@ fn groups_have_hook(groups: &[Value], required_group: &Value, required_hook: &Va
     })
 }
 
-/// Check whether every required hook command is present in the same event and matcher scope.
 pub fn has_required_hook_commands(config_root: &Value, required_hooks: &Value) -> bool {
     let Some(installed_events) = config_root.get("hooks").and_then(Value::as_object) else {
         return false;
