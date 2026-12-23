@@ -1,27 +1,21 @@
 # kmux
 
 > [!WARNING]
-> Kmux has a lot of very specific dependencies unique to my own workflow
-> (lazygit, worktrunk, sidekick.nvim). As such, it's not intended to be general
-> or particularly configurable.
+> kmux is made for my own workflow. It is not intended to be general.
 
-`kmux` is a barebones TUI for monitoring parallel AI coding agents (claude,
-opencode, pi). Each agent runs in a tmux pane. kmux runs as the left pane of one
-tmux window and shows the agent panes to its right, in three fixed columns. tmux
-draws the grid, so kmux works in any terminal.
-
-An agent that is not in the grid runs in a tmux session of its own. kmux moves
-its pane into the grid with `join-pane`, so there is no nested tmux and each
-layout change is one redraw. A session that starts elsewhere (an editor plugin
-that starts an agent, for example) is listed immediately with a dim `P` badge
-and gets its place in the grid on the next poll.
+kmux shows parallel AI coding agents (claude, opencode, pi) in tmux. One window
+has two parts: a sidebar that lists the running agents with their status, and
+one pane that shows one agent. Each agent runs in a tmux session of its own and
+continues to run when you detach from kmux.
 
 ![kmux screenshot](docs/screenshot.png)
 
 ## Prerequisites
 
-- **tmux** 3.2 or newer
+- **tmux** 3.3 or newer
 - **Rust** with `cargo` (to build)
+- **git**, for the diff statistics in the sidebar and for new worktrees
+- At least one agent CLI: `claude`, `opencode` or `pi`
 
 ## Install
 
@@ -35,143 +29,141 @@ It builds from source with `cargo install`, which puts `kmux` in
 `~/.cargo/bin`. Make sure that directory is on your `PATH`. If kmux runs, the
 script starts its sidebar and slot pane again on the new build.
 
-## Run
-
-Run it in any terminal. Outside tmux, kmux starts a tmux session
-(`[kmux][dash]<path>`) and attaches to it. In tmux, the current window becomes
-the grid: the pane that runs kmux is the sidebar and agent panes open to its
-right:
+## Quick start
 
 ```sh
-kmux
+kmux setup         # install the status hooks of the agent CLIs
+kmux new claude    # start claude in the current project
+kmux               # open the UI
 ```
 
-Pass a directory to scope kmux to a single git project. The path may be the main
-worktree, a linked worktree, or any subdirectory of one:
+`kmux setup` is necessary one time. Restart the agents that ran before it.
+
+If no agent runs, `kmux` shows the picker: select a project and press `Enter`
+to start claude there.
+
+There is no quit key. Detach from tmux to leave kmux; the agents continue to
+run. Do not kill the `kmux` window: the agent in the slot stops with it.
+
+## Layout
+
+The tmux session `kmux` has one window: the sidebar on the left and the slot on
+the right. The slot shows one agent, or the picker.
+
+Each agent has a home session, for example `[CC]~/git/app` or
+`[PI]~/git/app@feat` for a worktree. The markers are `[CC]` (claude), `[OC]`
+(opencode) and `[PI]` (pi). When you show an agent, kmux moves its pane from the
+home session into the slot. When you show a different agent, the pane goes back.
+
+There is one agent for each kind and directory. In a git repository, the
+directory is the root of the worktree, also if you start in a subdirectory.
+
+kmux also adds a tmux session that it did not start to the list, if the session
+name starts with one of the markers.
+
+With kitty, the slot can be a kitty split. See
+[layout: kitty](docs/configuration.md#layout-kitty).
+
+## Commands
+
+`<kind>` is `claude`, `opencode` or `pi`. `[dir]` is the current directory by
+default.
+
+| Command | Function |
+| --- | --- |
+| `kmux` | Open the UI. In tmux, switch to it. |
+| `kmux new <kind> [dir]` | Start an agent, or show it if it runs. `--sandbox` starts it with the `sandbox_command` of the config. |
+| `kmux pick` | Open the picker in this terminal. The exit status is 1 if it showed no agent. |
+| `kmux popup` | Open the picker in the slot. |
+| `kmux attach <kind> [dir]` | Attach this terminal to the home session of a running agent. If the agent is in the slot, it goes home first. |
+| `kmux show <target>` | Put an agent in the slot. The target is `next`, `prev` or an agent id from `kmux ls`. `--focus` also selects the agent pane. `--ui` first makes the UI session if there is none. |
+| `kmux slot` | Make this terminal the slot. See [layout: kitty](docs/configuration.md#layout-kitty). |
+| `kmux ls` | List the agents: id, status, pane id and title. `--json` prints JSON. |
+| `kmux pane <kind> [dir]` | Print the tmux pane id of a running agent. |
+| `kmux status <state>` | Report a status: `working`, `waiting`, `done` or `clear`. The agent hooks use it. |
+| `kmux setup` | Install the agent hooks. `--check` only reports their state. |
+| `kmux daemon stop` | Stop the background process. The agents continue to run. |
+
+`kmux show` is useful in tmux key bindings:
+
+```tmux
+bind-key n run-shell "kmux show next"
+```
+
+To send text to an agent from a script, use its pane id:
 
 ```sh
-kmux ~/git/myproject   # or: cd into the repo and run `kmux .`
+tmux send-keys -t "$(kmux pane claude)" 'hello' Enter
 ```
 
-## The grid
+## Sidebar keys
 
-- The grid has three columns. Columns fill from the left. A fourth agent goes
-  below the agent in the shortest column.
-- Columns that are not in use show one launcher pane. It keeps the agent panes
-  at a fixed width. Press Enter in it, select a project, then an agent kind:
-  the agent starts and goes into the grid. The launcher is the `kmux-launcher`
-  script beside the binary; it uses `fzf` if that is installed. Without the
-  script, the pane shows the static text `free column` and accepts no input.
-- Each pane has a title line with the agent name. A `[!!]` mark shows that the
-  agent waits for an answer. The window name gets the same mark.
-- `d` moves an agent out of the grid into a session of its own; the agent
-  continues to run. `a` moves it back in. `enter` moves it back in or selects
-  its pane. `x` stops the agent.
-- `q` stops the dashboard. Each agent goes into a session of its own and
-  continues to run. The launcher pane and the tmux session that kmux made for
-  the dashboard end, with all other windows of that session.
-- `f` shows the agent at full window size (tmux zoom). While a pane has the
-  zoom, kmux does not change the grid.
-- A pane that you split in the grid window yourself gets a cell in the grid.
-- To move between panes, use your tmux keys.
-- When kmux stops, each agent goes into a session of its own and continues to run.
-- kmux stops when no terminal shows it: about 10 seconds after you close its
-  terminal or detach from its tmux session.
+| Key | Function |
+| --- | --- |
+| `j` / `k`, `Down` / `Up` | Move the cursor |
+| `Home` / `End` | Go to the first or last agent |
+| `Enter`, `l` | Show the agent and focus the slot |
+| `a` | Open the picker in the slot |
+| `x` | Stop the agent. If it is `working` or `waiting`, kmux asks first: `y` stops it. |
+| `?` | Show the keys |
 
-## Launch an agent directly
+A click on an agent is the same as `Enter`. You can add keys that run your own
+commands with [`sidebar.keys`](docs/configuration.md#sidebarkeys).
 
-With `--agent`, kmux skips the dashboard and creates (or attaches to) the tmux
-session for one agent in the project containing the given path, attaching it to
-the current terminal. The terminal shows only that agent. A dashboard shows
-the agent in its grid at the same time, in a view pane (a tmux client on the
-session of the agent). When you detach the terminal, the agent pane itself goes
-into the grid:
+## Picker keys
 
-```sh
-kmux ~/git/myproject --agent claude     # path then flag
-kmux --agent opencode ~/git/myproject   # flag then path, equivalent
-kmux --agent pi                         # omit the path to use the current dir
-```
+The picker lists `~`, `~/.config`, the directories in `project_roots` and all
+running agents. Type to filter. You can also type the path of a directory
+(`/path` or `~/path`).
 
-The session name follows the same convention the dashboard uses
-(`[kmux][CC]<project-path>` for claude, `[kmux][OC]…` for opencode, `[kmux][PI]…`
-for pi; worktrees become `[kmux][CC]<project-path>@<worktree>`, e.g.
-`[kmux][CC]~/git/myproject@feat`), so an agent launched this way is the very same
-agent the dashboard manages. When you open `kmux`, it moves that agent into the
-grid.
+| Key | Function |
+| --- | --- |
+| `Enter` | Show the agent. If the directory has no agent, start claude there. |
+| `Shift+Enter`, `Ctrl+b` | Start claude without the sandbox |
+| `Tab` | Select the agent kind for the directory. Then `Enter` or `1`-`3` starts it, `Ctrl+b` starts it without the sandbox, and `Backspace` goes back. |
+| `Ctrl+o` | If the directory has no agent, start claude in the background and keep the picker open |
+| `Ctrl+n` | Type a name, then make a git worktree and start claude in it |
+| `Ctrl+x` | Stop the agent. kmux does not ask first. |
+| `Down` / `Up`, `Ctrl+j` / `Ctrl+k` | Move the cursor |
+| `Esc` | Close the picker |
 
-## Print a session name
+- The picker starts an agent with its `sandbox_command` if the config has one.
+- `Ctrl+n` makes the worktree beside the main worktree: the name `feat` in
+  `~/git/app` gives `~/git/app.feat` on the branch `feat`. The branch is new if
+  it does not exist.
+- While no agent runs, the picker stays in the slot and `Esc` only clears the
+  filter.
 
-`--session` resolves the very same session name without launching anything and
-prints it to stdout, for scripting against the running agent. Like `--agent` it
-takes a kind and an optional path (default: the current directory), and does
-not need tmux:
+## Status
 
-```sh
-kmux --session claude                   # e.g. [kmux][CC]~/git/myproject
-kmux --session pi ~/git/myproject       # name for a specific path
-```
+| Status | Meaning |
+| --- | --- |
+| `working` | The agent processes a prompt |
+| `waiting` | The agent needs an answer from you |
+| `done` | The agent completed its turn |
+| none | No report yet, or the turn was interrupted |
 
-A session with this name exists only while the agent is not in a grid. To send
-text to an agent in all cases, use its pane id. `--pane` prints the pane id of
-the running agent and fails if there is none:
+The status comes from hooks in the agent CLIs. `kmux setup` installs them for
+each CLI whose config directory exists:
 
-```sh
-tmux send-keys -t "$(kmux --pane claude)" 'hello' Enter
-```
+- **claude**: hooks in `settings.json`
+- **opencode**: a plugin (for OpenCode 1.x)
+- **pi**: an extension. pi does not report `waiting`.
 
-## Run a command outside the sandbox
+The hooks run `kmux status`, so `kmux` must be on the `PATH` of the agent.
+Run `kmux setup --check` to see if the hooks are installed and current.
 
-A sandboxed agent cannot reach docker, ssh or the tmux socket. `kmux-run`
-(installed beside `kmux` from a checkout) runs a command in an unsandboxed
-terminal, then pastes the exit code and the output tail into the agent's tmux
-pane as a prompt message. The full log stays in `/tmp/kmux-run/`.
+The sidebar lists `waiting` agents first, then `done` agents that you did not
+look at yet, then `working` agents, then the others. If agents wait and you did
+not look at them, the tmux window name shows how many: `kmux [2!]`.
 
-```sh
-kmux-run 7 'docker ps'                    # run in the agent pane's dir, paste into tmux pane %7
-KMUX_LINES=100 kmux-run 7 './build.sh'    # paste 100 lines (default 60)
-kmux-run -C ~/git/myproject -- git push   # paste into the pane of the agent of that project
-```
+## Configuration
 
-`-C <dir>` is the project directory of the agent. It selects the pane that gets
-the result, and the command also starts there. For a command that operates on a
-different directory, keep `-C` and put the other directory in the command:
+kmux needs no config file. To change the defaults, make
+`~/.config/kmux/config.yaml`. See
+[docs/configuration.md](docs/configuration.md).
 
-```sh
-kmux-run -C ~/git/myproject -- git -C ~/git/other pull
-```
+## License
 
-Ctrl-C stops the command and still pastes the result. `kmux-run -h` shows the usage.
-
-## Config
-
-kmux reads a **default config shipped beside the binary** (installed as
-`config.yaml` next to `kmux`), then overlays your optional
-`~/.config/kmux/config.yaml` on top. You don't need to copy the default — just
-create your own file with the keys you want to change.
-
-```yaml
-# Extra project folders for the Projects panel (added to the ~/git discovery).
-projects:
-  - ~/work/some-repo
-
-# Kill an agent whose pane sits unchanged this long (Go duration; off disables).
-idle_timeout: 2h
-
-# Custom command keybindings (the editor and lazygit bindings live here).
-customCommands:
-  - key: e
-    title: Editor
-    cmd: $EDITOR {dir}
-  - key: g
-    title: Lazygit
-    cmd: lazygit
-
-# Navigation keybindings — remap any action's key (defaults live in the binary).
-# keybindings:
-#   killAgent: D
-```
-
-See **[docs/configuration.md](docs/configuration.md)** for the full reference:
-how config layers combine, all `customCommands` fields and `cmd:` placeholders,
-`target:` modes, and the complete list of rebindable navigation keybindings.
+MIT, see [LICENSE](LICENSE). Parts of kmux come from workmux (MIT), see
+[resources/WORKMUX-LICENSE](resources/WORKMUX-LICENSE).
