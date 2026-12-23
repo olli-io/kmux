@@ -19,7 +19,6 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-/// One spinner frame.
 const SPIN: Duration = Duration::from_millis(100);
 /// The elapsed times are drawn again after this time: they show seconds.
 const CLOCK: Duration = Duration::from_secs(1);

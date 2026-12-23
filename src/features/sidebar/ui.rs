@@ -14,7 +14,6 @@ use ratatui::{
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-// The gruvbox material dark palette (medium contrast).
 /// The background of the sidebar.
 const BG: Color = Color::Rgb(0x14, 0x16, 0x17);
 const SELECTED_BG: Color = Color::Rgb(0x1d, 0x20, 0x21);
@@ -86,7 +85,7 @@ pub struct Icons {
     width: usize,
     done: Icon,
     waiting: Icon,
-    /// The frames of the animation: two arcs that turn about the centre.
+    /// The frames of the animation.
     working: &'static [Icon],
     /// The frames of an agent that has no status.
     none: &'static [Icon],
@@ -139,7 +138,6 @@ const ICONS_2: Icons = Icons {
     none_dim: &[],
 };
 
-/// Quadrant blocks, 2 columns.
 const ICONS_BLOCKS: Icons = Icons {
     width: 2,
     done: [" ▗", "▖▌", "▝ "],
@@ -164,7 +162,6 @@ impl Icons {
         }
     }
 
-    /// The icon of an agent that has no status has more than one frame.
     pub fn animates_none(&self) -> bool {
         self.none.len() > 1
     }
@@ -279,13 +276,11 @@ pub fn tile(
     now: u64,
 ) -> [Line<'static>; 3] {
     let status_style = Style::default().fg(status_color(agent.status));
-    // The stripe has the status color, also on the selected tile.
     let stripe = status_style;
     let mut icon_style = status_style;
     if (agent.seen && agent.status != Some(Status::Working)) || icons.dim(agent.status, frame) {
         icon_style = icon_style.add_modifier(Modifier::DIM);
     }
-    // The secondary text of the selected tile is a bit lighter.
     let (text_dim, title_style) = if selected {
         let style = Style::default().fg(SELECTED_DIMMED);
         (style, style)
@@ -323,7 +318,6 @@ pub fn tile(
         Vec::new()
     };
 
-    // The icon has the height of the tile.
     let icon = icons.get(agent.status, frame);
     let line = |icon: Span<'static>, body: Vec<Span<'static>>| {
         let mut spans = vec![Span::styled("█  ", stripe), icon, Span::raw("  ")];
