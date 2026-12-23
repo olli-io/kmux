@@ -46,6 +46,8 @@ else
   target=$1; shift
   [[ $target =~ ^[0-9]+$ ]] && target="%$target"
   dir=$(tmux display-message -p -t "$target" '#{pane_current_path}' 2>/dev/null) || die "no tmux target '$target'"
+  # For a pane that does not exist, tmux can exit 0 with no output.
+  [ -n "$dir" ] || die "no tmux target '$target'"
   cd "$dir" || die "cannot cd to $dir"
 fi
 
