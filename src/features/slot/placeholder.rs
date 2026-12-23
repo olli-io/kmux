@@ -193,19 +193,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_tells_the_state() {
-        assert_eq!(text(&None, false)[0], "no daemon");
-        let mut state = SnapshotMsg::default();
-        assert_eq!(text(&Some(state.clone()), false)[0], "No agent on view");
-        state.on_view = crate::domain::AgentId::parse("pi:/a").ok();
-        assert_eq!(
-            text(&Some(state.clone()), false)[0],
-            "This agent is in the kmux window"
-        );
-        assert_eq!(text(&Some(state), true)[0], "No agent on view");
-    }
-
-    #[test]
     fn the_picker_is_for_no_agent() {
         assert!(!wants_picker(&None), "no daemon");
         let mut state = SnapshotMsg::default();

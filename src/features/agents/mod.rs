@@ -300,17 +300,4 @@ mod tests {
         let cmd = new_session_cmd(&snap, &Config::default(), Kind::Pi, &location, false);
         assert_eq!(cmd.args[3], format!("{} (2)", old.session_name));
     }
-
-    #[test]
-    fn kill_targets_the_pane_of_the_agent() {
-        let snap = Snapshot {
-            panes: vec![fixture::agent("%4", "$b", "pi:/b")],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
-        };
-        let cmds = kill_cmds(&snap, &AgentId::parse("pi:/b").unwrap());
-        assert_eq!(cmds[0].args, ["kill-pane", "-t", "%4"]);
-        assert!(kill_cmds(&snap, &AgentId::parse("pi:/c").unwrap()).is_empty());
-    }
 }

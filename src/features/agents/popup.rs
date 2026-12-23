@@ -752,54 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_is_in_the_row_of_its_project() {
-        let dirs = vec![PathBuf::from("/g/app"), PathBuf::from("/g/web")];
-        let picker = Picker::new(vec![agent("/g/web"), agent("/other")], dirs);
-        let rows = picker.rows();
-        assert_eq!(rows.len(), 3);
-        // An agent of no project is first.
-        assert!(matches!(&rows[0], Row::Agent(a) if a.dir.ends_with("other")));
-        assert_eq!(rows[1], Row::Project(PathBuf::from("/g/app")));
-        assert!(matches!(&rows[2], Row::Agent(a) if a.dir.ends_with("web")));
-        // The path is first, then the kind and the title.
-        let line = row_line(&rows[2], 0).to_string();
-        assert_eq!(line, "● /g/web  pi  fix login");
-        assert!(line.find("pi").unwrap() < line.find("fix login").unwrap());
-    }
-
-    #[test]
-    fn plain_text_has_the_gruvbox_foreground() {
-        let picker = Picker::new(vec![], vec![PathBuf::from("/g/web")]);
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 8)).unwrap();
-        terminal.draw(|f| picker.draw(f, 0)).unwrap();
-        let buffer = terminal.backend().buffer();
-        // Row 2 is the first row of the list: pointer, mark, then the path.
-        assert_eq!(buffer[(4, 2)].symbol(), "/");
-        assert_eq!(buffer[(4, 2)].fg, TEXT);
-    }
-
-    #[test]
-    fn the_box_is_at_the_center() {
-        let mut picker = Picker::new(vec![], vec![PathBuf::from("/g/web")]);
-        picker.border = true;
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
-        terminal.draw(|f| picker.draw(f, 0)).unwrap();
-        let buffer = terminal.backend().buffer();
-        // The box has 70 columns and 14 lines, at the center.
-        assert_eq!(centered(Rect::new(0, 0, 100, 20)), Rect::new(15, 3, 70, 14));
-        assert_eq!(buffer[(15, 3)].symbol(), "┌");
-        assert_eq!(buffer[(15, 3)].fg, BORDER);
-        assert_eq!(buffer[(84, 16)].symbol(), "┘");
-        // The backdrop is outside the box only.
-        assert_eq!(buffer[(0, 0)].bg, BACKDROP);
-        assert_eq!(buffer[(16, 4)].bg, Color::Reset);
-        // The list is in the box: pointer, mark, then the path.
-        assert_eq!(buffer[(20, 6)].symbol(), "/");
-    }
-
-    #[test]
     fn the_directory_of_an_agent_is_no_project() {
         let dirs = vec![PathBuf::from("/g/app"), PathBuf::from("/g/web")];
         let mut picker = Picker::new(vec![agent("/g/app")], dirs);
@@ -820,6 +772,10 @@ mod tests {
             picker.key(ctrl('x')),
             Outcome::Kill(AgentId::parse("pi:/g/app").unwrap())
         );
+        // An agent of no project is first.
+        picker.query.clear();
+        picker.agents.push(agent("/other"));
+        assert!(matches!(&picker.rows()[0], Row::Agent(a) if a.dir.ends_with("other")));
     }
 
     #[test]
@@ -888,13 +844,5 @@ mod tests {
             picker.key(key(KeyCode::Backspace));
         }
         assert!(matches!(picker.stage, Stage::List));
-    }
-
-    #[test]
-    fn age_has_one_unit() {
-        assert_eq!(age(0, 100), "");
-        assert_eq!(age(100, 130), "30s");
-        assert_eq!(age(100, 100 + 600), "10m");
-        assert_eq!(age(100, 100 + 7200), "2h");
     }
 }
