@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtoError {
@@ -61,8 +61,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         close: bool,
     },
-    /// Detach the clients of the UI session.
-    Detach,
     /// `kmux slot`: this connection is the slot, in the terminal `tty`. The
     /// daemon sends snapshots, and `attach` when the terminal must show a
     /// session. The registration ends with the connection.
@@ -177,10 +175,10 @@ mod tests {
             focus: false,
         };
         let json = String::from_utf8(encode(&show).unwrap()).unwrap();
-        assert_eq!(json, r#"{"v":4,"type":"show","agent":"claude:/a"}"#);
+        assert_eq!(json, r#"{"v":5,"type":"show","agent":"claude:/a"}"#);
         assert_eq!(decode_request(json.as_bytes()).unwrap(), show);
         assert_eq!(
-            decode_request(br#"{"v":4,"type":"show","next":true}"#).unwrap(),
+            decode_request(br#"{"v":5,"type":"show","next":true}"#).unwrap(),
             Request::Show {
                 agent: None,
                 next: true,
@@ -189,7 +187,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decode_request(br#"{"v":4,"type":"subscribe"}"#).unwrap(),
+            decode_request(br#"{"v":5,"type":"subscribe"}"#).unwrap(),
             Request::Subscribe
         );
     }
@@ -197,11 +195,11 @@ mod tests {
     #[test]
     fn a_different_version_must_restart() {
         assert!(matches!(
-            decode_request(br#"{"v":5,"type":"notify"}"#),
+            decode_request(br#"{"v":6,"type":"notify"}"#),
             Err(ProtoError::Restart)
         ));
         assert_eq!(
-            decode_request(br#"{"v":5,"type":"shutdown"}"#).unwrap(),
+            decode_request(br#"{"v":6,"type":"shutdown"}"#).unwrap(),
             Request::Shutdown
         );
     }
@@ -215,7 +213,7 @@ mod tests {
         let json = String::from_utf8(encode(&msg).unwrap()).unwrap();
         assert_eq!(
             json,
-            r#"{"v":4,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false}"#
+            r#"{"v":5,"type":"snapshot","rev":42,"on_view":null,"warnings":[],"agents":[],"picker":false}"#
         );
         assert_eq!(decode_response(json.as_bytes()).unwrap(), msg);
     }

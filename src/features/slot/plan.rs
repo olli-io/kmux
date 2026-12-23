@@ -680,7 +680,6 @@ mod tests {
             name: TTY.to_string(),
             tty: TTY.to_string(),
             session_id: session.to_string(),
-            activity: 0,
         }
     }
 

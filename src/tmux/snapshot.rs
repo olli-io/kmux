@@ -28,9 +28,6 @@ pub struct Pane {
     /// its size, and it does not follow a client.
     pub window_manual: bool,
     pub id: String,
-    /// The terminal of the pane. A tmux client that runs in the pane has it
-    /// as its terminal.
-    pub tty: String,
     pub width: u16,
     pub height: u16,
     pub dead: bool,
@@ -75,7 +72,6 @@ pub struct Client {
     pub name: String,
     pub tty: String,
     pub session_id: String,
-    pub activity: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -210,7 +206,6 @@ fn pane_format() -> String {
         "#{window_height}",
         "#{window-size}",
         "#{pane_id}",
-        "#{pane_tty}",
         "#{pane_width}",
         "#{pane_height}",
         "#{pane_dead}",
@@ -227,9 +222,7 @@ fn pane_format() -> String {
 }
 
 fn client_format() -> String {
-    format!(
-        "C{SEP}#{{client_name}}{SEP}#{{client_tty}}{SEP}#{{session_id}}{SEP}#{{client_activity}}"
-    )
+    format!("C{SEP}#{{client_name}}{SEP}#{{client_tty}}{SEP}#{{session_id}}")
 }
 
 /// Parse the output of the snapshot invocation. A line that does not parse is
@@ -237,7 +230,7 @@ fn client_format() -> String {
 pub fn parse(output: &str) -> Snapshot {
     let mut snapshot = Snapshot::default();
     for line in output.lines() {
-        let fields: Vec<&str> = line.splitn(22, SEP).collect();
+        let fields: Vec<&str> = line.splitn(21, SEP).collect();
         match fields.as_slice() {
             [
                 "P",
@@ -250,7 +243,6 @@ pub fn parse(output: &str) -> Snapshot {
                 window_height,
                 window_size,
                 id,
-                tty,
                 width,
                 height,
                 dead,
@@ -280,7 +272,6 @@ pub fn parse(output: &str) -> Snapshot {
                     window_height: window_height.parse().unwrap_or(0),
                     window_manual: *window_size == "manual",
                     id: id.to_string(),
-                    tty: tty.to_string(),
                     width: width.parse().unwrap_or(0),
                     height: height.parse().unwrap_or(0),
                     dead: *dead == "1",
@@ -298,11 +289,10 @@ pub fn parse(output: &str) -> Snapshot {
                     title: title.to_string(),
                 });
             }
-            ["C", name, tty, session_id, activity] => snapshot.clients.push(Client {
+            ["C", name, tty, session_id] => snapshot.clients.push(Client {
                 name: name.to_string(),
                 tty: tty.to_string(),
                 session_id: session_id.to_string(),
-                activity: activity.parse().unwrap_or(0),
             }),
             ["O", optout] => {
                 snapshot.workmux_optout = optout.split_whitespace().map(String::from).collect();
@@ -347,7 +337,6 @@ pub mod fixture {
             window_height: 50,
             window_manual: false,
             id: id.to_string(),
-            tty: format!("/dev/pts/{id}"),
             width: 80,
             height: 50,
             dead: false,
@@ -402,7 +391,6 @@ pub mod fixture {
             name: format!("/dev/pts/c{session}"),
             tty: format!("/dev/pts/c{session}"),
             session_id: session.to_string(),
-            activity: 0,
         }
     }
 
@@ -424,11 +412,11 @@ mod tests {
     fn parses_panes_and_clients() {
         let s = SEP;
         let out = format!(
-            "P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%1{s}/dev/pts/1{s}32{s}50{s}0{s}1{s}{s}sidebar{s}{s}1{s}{s}{s}host\n\
-             P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%5{s}/dev/pts/5{s}167{s}50{s}0{s}0{s}claude:/home/u/app{s}{s}17{s}1{s}{s}srt{s}fix{s}login\n\
-             P{s}$2{s}app{s}/home/u{s}@2{s}w{s}167{s}50{s}manual{s}%2{s}/dev/pts/2{s}167{s}50{s}0{s}1{s}{s}slot{s}{s}{s}{s}{s}host\n\
-             C{s}/dev/pts/3{s}/dev/pts/3{s}$1{s}1766400000\n\
-             C{s}/dev/pts/4{s}/dev/pts/4{s}$2{s}1766400000\n\
+            "P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%1{s}32{s}50{s}0{s}1{s}{s}sidebar{s}{s}1{s}{s}{s}host\n\
+             P{s}$1{s}kmux{s}/home/u{s}@1{s}kmux{s}200{s}50{s}latest{s}%5{s}167{s}50{s}0{s}0{s}claude:/home/u/app{s}{s}17{s}1{s}{s}srt{s}fix{s}login\n\
+             P{s}$2{s}app{s}/home/u{s}@2{s}w{s}167{s}50{s}manual{s}%2{s}167{s}50{s}0{s}1{s}{s}slot{s}{s}{s}{s}{s}host\n\
+             C{s}/dev/pts/3{s}/dev/pts/3{s}$1\n\
+             C{s}/dev/pts/4{s}/dev/pts/4{s}$2\n\
              O{s}$3 $9\n\
              garbage\n"
         );
@@ -473,7 +461,7 @@ mod tests {
         let s = SEP;
         let row = |session: &str, id: &str, role: &str| {
             format!(
-                "P{s}{session}{s}n{s}/{s}@1{s}kmux{s}200{s}50{s}latest{s}{id}{s}{s}32{s}50{s}0{s}1{s}{s}{role}{s}{s}1{s}{s}{s}host\n"
+                "P{s}{session}{s}n{s}/{s}@1{s}kmux{s}200{s}50{s}latest{s}{id}{s}32{s}50{s}0{s}1{s}{s}{role}{s}{s}1{s}{s}{s}host\n"
             )
         };
         let snap = parse(
@@ -482,7 +470,7 @@ mod tests {
                 row("$1", "%2", "slot"),
                 row("$9", "%1", "sidebar"),
                 row("$9", "%2", "slot"),
-                format!("C{s}a{s}a{s}$9{s}0\n"),
+                format!("C{s}a{s}a{s}$9\n"),
             ]
             .concat(),
         );

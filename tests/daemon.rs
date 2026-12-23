@@ -40,7 +40,7 @@ fn a_subscriber_gets_a_snapshot_after_kill_pane() {
     let a = env.agent("claude", "a");
     let b = env.agent("pi", "b");
     let (mut wire, first) = env.subscribe();
-    assert_eq!(first["v"], 4);
+    assert_eq!(first["v"], 5);
     assert_eq!(ids(&first).len(), 2);
 
     let pane = env.pane_of(&a).id;
@@ -106,17 +106,17 @@ fn a_different_version_is_told_to_restart() {
     let env = Env::new();
     env.agent("claude", "a");
     let mut wire = env.connect();
-    wire.send(r#"{"v":5,"type":"hide"}"#);
+    wire.send(r#"{"v":6,"type":"hide"}"#);
     let reply = wire.recv();
     assert_eq!(reply["type"], "error");
     assert_eq!(reply["restart"], true);
 
-    wire.send(r#"{"v":4,"type":"show","agent":"pi:/nowhere"}"#);
+    wire.send(r#"{"v":5,"type":"show","agent":"pi:/nowhere"}"#);
     let reply = wire.recv();
     assert_eq!(reply["type"], "error");
     assert!(reply["message"].as_str().unwrap().contains("no agent"));
 
-    wire.send(r#"{"v":4,"type":"hide"}"#);
+    wire.send(r#"{"v":5,"type":"hide"}"#);
     assert_eq!(wire.recv()["type"], "ok");
 }
 

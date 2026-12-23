@@ -17,7 +17,7 @@ use crate::domain::{AgentId, now_secs, sort_agents};
 use crate::features::{agents, git, kitty, slot, status};
 use crate::proto::{self, KittyWindow, Request, Response, SnapshotMsg, frame::write_frame};
 use crate::tmux::{
-    RealTmux, Snapshot, Tmux, TmuxCmd, TmuxError, run as tmux_run, self_command, snapshot::snapshot,
+    RealTmux, Snapshot, TmuxCmd, TmuxError, run as tmux_run, self_command, snapshot::snapshot,
 };
 use anyhow::{Context, Result};
 use server::Msg;
@@ -361,19 +361,6 @@ impl Daemon {
         Ok(())
     }
 
-    fn detach(&mut self) -> Result<()> {
-        let snap = snapshot(&self.tmux)?;
-        let ui = snap.ui().context("no UI session")?;
-        if snap.session_clients(ui.session_id) > 0 {
-            self.tmux.exec(&[
-                "detach-client".to_string(),
-                "-s".to_string(),
-                ui.session_id.to_string(),
-            ])?;
-        }
-        Ok(())
-    }
-
     /// `kmux slot` connected. Its terminal shows the agent that was on view,
     /// or the first agent of the list.
     fn register_slot(&mut self, id: u64, term: SlotTerm) -> Result<()> {
@@ -445,7 +432,6 @@ impl Daemon {
                 .map_err(Into::into),
             Request::Kill { agent } => self.kill(&agent),
             Request::Picker { close } => self.picker(close),
-            Request::Detach => self.detach(),
         };
         if let Err(e) = &result
             && matches!(e.downcast_ref::<TmuxError>(), Some(TmuxError::ServerGone))
