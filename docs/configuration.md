@@ -138,9 +138,7 @@ and the slot read it when they start. To start them again, run this in the kmux
 checkout:
 
 ```sh
-kmux daemon stop
 ./install.sh
-kmux
 ```
 
 The agents continue to run.

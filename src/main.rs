@@ -110,6 +110,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             writeln!(out, "{text}")?;
         }
+        Some(Command::Daemon {
+            command: DaemonCommand::Restart,
+        }) => {
+            let text = if proto::client::stop(tmux.socket())? {
+                proto::client::connect_or_start(tmux.socket())?;
+                "the daemon started again"
+            } else {
+                "no daemon runs"
+            };
+            writeln!(out, "{text}")?;
+        }
         Some(Command::Sidebar) => {
             // A config that does not parse must not stop the sidebar.
             let config = Config::load().unwrap_or_default();

@@ -1,12 +1,14 @@
 #!/bin/sh
-# Install kmux from this checkout, then start the sidebar and the slot pane
-# again so that they run the new build. `respawn-pane` keeps the pane: with
-# `layout: kitty` the sidebar is the only pane of the UI session, and a kill
-# closes the session. The sidebar replaces a daemon of an older build.
+# Install kmux from this checkout, then start the daemon, the sidebar and the
+# slot pane again so that they run the new build. `respawn-pane` keeps the
+# pane: with `layout: kitty` the sidebar is the only pane of the UI session,
+# and a kill closes the session.
 set -eu
 cd "$(dirname "$0")"
 
 cargo install --path . --locked
+
+kmux daemon restart
 
 panes=$(tmux list-panes -a -F '#{pane_id} #{@kmux_role}' 2>/dev/null |
   awk '$2 == "sidebar" || $2 == "slot" || $2 == "placeholder" { print $1 }')

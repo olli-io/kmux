@@ -83,6 +83,7 @@ default.
 | `kmux status <state>` | Report a status: `working`, `waiting`, `done` or `clear`. The agent hooks use it. |
 | `kmux setup` | Install the agent hooks. `--check` only reports their state. |
 | `kmux daemon stop` | Stop the background process. The agents continue to run. |
+| `kmux daemon restart` | Stop the background process and start the installed one, if one runs. |
 
 `kmux show` is useful in tmux key bindings:
 

@@ -86,4 +86,6 @@ pub enum Command {
 pub enum DaemonCommand {
     /// Stop the daemon
     Stop,
+    /// Stop the daemon and start the installed one, if a daemon runs
+    Restart,
 }

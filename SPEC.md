@@ -604,6 +604,8 @@ kmux pane <kind> [dir]     Print the pane id of the agent
 kmux status <state>        For agent hooks
 kmux setup [--check]       Install the agent hooks
 kmux daemon stop           Stop the daemon
+kmux daemon restart        Stop the daemon and start the installed one, if a
+                           daemon runs. `install.sh` uses it.
 kmux _sidebar | _daemon | _notify     Internal
 ```
 
