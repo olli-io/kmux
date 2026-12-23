@@ -1,7 +1,10 @@
 //! The connection of the sidebar to the daemon. Worker threads send events to
 //! the main thread.
 
-use crate::proto::{Conn, Request, SnapshotMsg, client::subscribe_loop};
+use crate::proto::{
+    Conn, Request, SnapshotMsg,
+    client::{Update, subscribe_loop},
+};
 use crossterm::event::{Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -10,6 +13,8 @@ use std::sync::mpsc::Sender;
 pub enum Event {
     /// A snapshot, or `None` when the connection dropped.
     Snapshot(Option<SnapshotMsg>),
+    /// The daemon has this protocol version, and this program is old.
+    Version(u32),
     Input(TermEvent),
     /// The terminal cannot be read.
     InputFailed(std::io::Error),
@@ -21,8 +26,14 @@ pub enum Event {
 pub fn subscribe(tmux_socket: &Path, tx: Sender<Event>) {
     let socket = tmux_socket.to_path_buf();
     std::thread::spawn(move || {
-        subscribe_loop(&socket, |snapshot| {
-            tx.send(Event::Snapshot(snapshot)).is_ok()
+        subscribe_loop(&socket, &Request::Subscribe, |update| {
+            let event = match update {
+                Update::Snapshot(snapshot) => Event::Snapshot(Some(snapshot)),
+                Update::Lost => Event::Snapshot(None),
+                Update::Version(version) => Event::Version(version),
+                Update::Attach(_) => return true,
+            };
+            tx.send(event).is_ok()
         });
     });
 }

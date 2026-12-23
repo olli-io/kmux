@@ -37,7 +37,7 @@ fn read_requests(id: u64, mut stream: UnixStream, tx: &Sender<Msg>) {
     while let Ok(payload) = read_frame(&mut stream) {
         let msg = match decode_request(&payload) {
             Ok(request) => Msg::Request(id, request),
-            Err(ProtoError::Restart) => Msg::WrongVersion(id),
+            Err(ProtoError::Version(_)) => Msg::WrongVersion(id),
             Err(e) => {
                 tracing::warn!("invalid request: {e}");
                 break;

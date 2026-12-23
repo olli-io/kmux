@@ -1,9 +1,12 @@
 //! The client side of the socket: connect, start the daemon, send a request.
 
 use super::frame::{read_frame, write_frame};
-use super::{ProtoError, Request, Response, SnapshotMsg, decode_response, encode, socket_path};
+use super::{
+    ProtoError, Request, Response, SnapshotMsg, VERSION, decode_response, encode, socket_path,
+};
 use crate::domain::TMUX_SOCKET_ENV;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -37,11 +40,22 @@ impl Conn {
         loop {
             match self.recv()? {
                 Response::Ok => return Ok(()),
-                Response::Error { restart: true, .. } => return Err(ProtoError::Restart),
                 Response::Error { message, .. } => return Err(ProtoError::Daemon(message)),
                 Response::Snapshot(_) | Response::Attach { .. } => {}
             }
         }
+    }
+
+    /// Stop the daemon of this connection and start the installed one. Only
+    /// that daemon gets the request: a different client can have started the
+    /// new daemon already.
+    fn replace_daemon(mut self, tmux_socket: &Path) -> Result<Conn, ProtoError> {
+        let _ = self.stream.set_read_timeout(Some(Duration::from_secs(5)));
+        // The connection closes when the process of the daemon stops.
+        if self.send(&Request::Shutdown).is_ok() {
+            while read_frame(&mut self.stream).is_ok() {}
+        }
+        connect_or_start(tmux_socket)
     }
 
     /// Subscribe and return the first snapshot.
@@ -50,11 +64,10 @@ impl Conn {
         self.next_snapshot()
     }
 
-    pub fn next_snapshot(&mut self) -> Result<SnapshotMsg, ProtoError> {
+    fn next_snapshot(&mut self) -> Result<SnapshotMsg, ProtoError> {
         loop {
             match self.recv()? {
                 Response::Snapshot(snapshot) => return Ok(snapshot),
-                Response::Error { restart: true, .. } => return Err(ProtoError::Restart),
                 Response::Error { message, .. } => return Err(ProtoError::Daemon(message)),
                 Response::Ok | Response::Attach { .. } => {}
             }
@@ -131,40 +144,103 @@ pub fn stop(tmux_socket: &Path) -> Result<bool, ProtoError> {
     Err(ProtoError::Daemon("the daemon did not stop".to_string()))
 }
 
-/// Start the daemon if necessary and send one request. A daemon with a
+/// Start the daemon if necessary and use a connection to it. A daemon with a
 /// different version is restarted one time.
-pub fn call(tmux_socket: &Path, request: &Request) -> Result<(), ProtoError> {
-    match connect_or_start(tmux_socket)?.request(request) {
-        Err(ProtoError::Restart) => {
-            stop(tmux_socket)?;
-            connect_or_start(tmux_socket)?.request(request)
-        }
+pub fn with_daemon<T>(
+    tmux_socket: &Path,
+    work: impl Fn(&mut Conn) -> Result<T, ProtoError>,
+) -> Result<T, ProtoError> {
+    let mut conn = connect_or_start(tmux_socket)?;
+    match work(&mut conn) {
+        Err(ProtoError::Version(_)) => work(&mut conn.replace_daemon(tmux_socket)?),
         other => other,
     }
 }
 
-/// Subscribe and call `on_event` for each snapshot, and with `None` when the
-/// connection drops. Connect again with backoff. This does not start the
-/// daemon. Returns when `on_event` returns false.
-pub fn subscribe_loop(tmux_socket: &Path, mut on_event: impl FnMut(Option<SnapshotMsg>) -> bool) {
+/// `with_daemon` for one request.
+pub fn call(tmux_socket: &Path, request: &Request) -> Result<(), ProtoError> {
+    with_daemon(tmux_socket, |conn| conn.request(request))
+}
+
+/// What `subscribe_loop` reports.
+pub enum Update {
+    Snapshot(SnapshotMsg),
+    /// To `kmux slot`: the pane that its tmux client must show.
+    Attach(String),
+    /// The connection dropped.
+    Lost,
+    /// The daemon has this protocol version, and this program is the old
+    /// side: see `can_exec_again`.
+    Version(u32),
+}
+
+/// Send `request` (`subscribe` or `slot`) and call `on_update` for each
+/// message. Connect again with backoff. This starts the daemon only to
+/// replace an old one. Returns when `on_update` returns false.
+pub fn subscribe_loop(
+    tmux_socket: &Path,
+    request: &Request,
+    mut on_update: impl FnMut(Update) -> bool,
+) {
     const MIN: Duration = Duration::from_millis(100);
     const MAX: Duration = Duration::from_secs(2);
     let mut backoff = MIN;
+    let mut replaced = false;
     loop {
+        let mut end = Update::Lost;
         if let Ok(mut conn) = Conn::connect(tmux_socket)
-            && conn.send(&Request::Subscribe).is_ok()
+            && conn.send(request).is_ok()
         {
-            while let Ok(snapshot) = conn.next_snapshot() {
+            loop {
+                let update = match conn.recv() {
+                    Ok(Response::Snapshot(snapshot)) => Update::Snapshot(snapshot),
+                    Ok(Response::Attach { session }) => Update::Attach(session),
+                    Ok(Response::Ok | Response::Error { .. }) => continue,
+                    // One time: after a downgrade, the installed daemon is
+                    // older than this process.
+                    Err(ProtoError::Version(version)) if version < VERSION && !replaced => {
+                        replaced = true;
+                        let _ = conn.replace_daemon(tmux_socket);
+                        break;
+                    }
+                    Err(ProtoError::Version(version)) => {
+                        end = Update::Version(version);
+                        break;
+                    }
+                    Err(_) => break,
+                };
                 backoff = MIN;
-                if !on_event(Some(snapshot)) {
+                if !on_update(update) {
                     return;
                 }
             }
         }
-        if !on_event(None) {
+        if !on_update(end) {
             return;
         }
         std::thread::sleep(backoff);
         backoff = (backoff * 2).min(MAX);
+    }
+}
+
+/// The daemon version for which this process was started again.
+const EXEC_ENV: &str = "KMUX_EXEC_FOR";
+
+/// This process can become the installed program, which has the version of the
+/// daemon. One time for each daemon version: if the installed program is also
+/// different, a second try would be the start of a loop.
+pub fn can_exec_again(daemon: u32) -> bool {
+    std::env::var(EXEC_ENV).ok() != Some(daemon.to_string())
+}
+
+/// Replace this process with the installed program, with the same arguments.
+/// The caller restores the terminal first. Returns only if this fails.
+pub fn exec_again(daemon: u32) -> std::io::Error {
+    match crate::domain::self_exe() {
+        Ok(exe) => Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .env(EXEC_ENV, daemon.to_string())
+            .exec(),
+        Err(e) => e,
     }
 }

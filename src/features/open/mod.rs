@@ -1,7 +1,7 @@
 //! `kmux` with no arguments: make the UI session if necessary, start the
 //! daemon, then attach or switch-client to the UI session.
 
-use crate::proto::{self, Request};
+use crate::proto::{self, Conn, Request};
 use crate::tmux::{
     RealTmux, Snapshot, Tag, TmuxCmd, TmuxError, apply, options, self_command, snapshot::snapshot,
 };
@@ -48,9 +48,7 @@ pub fn ensure(tmux: &RealTmux) -> Result<bool> {
         focus: false,
     };
     // The daemon knows the slot: with `kmux slot`, it is not in the snapshot.
-    let published = proto::client::connect_or_start(tmux.socket())
-        .and_then(|mut conn| conn.subscribe())
-        .unwrap_or_default();
+    let published = proto::client::with_daemon(tmux.socket(), Conn::subscribe).unwrap_or_default();
     let in_use = published.on_view.is_some() || published.picker;
     let request = if in_use { Request::Notify } else { first };
     match proto::call(tmux.socket(), &request) {

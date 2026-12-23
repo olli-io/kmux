@@ -1,6 +1,6 @@
 //! `kmux _sidebar`: draws each snapshot of the daemon. It makes no tmux
 //! calls and reads no files. It starts a process only for a key of
-//! `sidebar.keys`.
+//! `sidebar.keys` and to replace an old daemon.
 
 pub mod app;
 pub mod client;
@@ -8,6 +8,7 @@ pub mod keymap;
 pub mod ui;
 
 use crate::domain::now_secs;
+use crate::proto::{ProtoError, client as proto_client};
 use anyhow::{Context, Result};
 use app::App;
 use client::Event;
@@ -36,7 +37,8 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
     app.align = config.align;
     app.keys = config.keys;
 
-    let result = (|| -> Result<()> {
+    // `Some`: the version of a daemon that is newer than this program.
+    let result = (|| -> Result<Option<u32>> {
         loop {
             let frame = (start.elapsed().as_millis() / SPIN.as_millis()) as usize;
             terminal.draw(|f| ui::draw(f, &mut app, frame, now_secs()))?;
@@ -56,6 +58,14 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
             let request = match rx.recv_timeout(timeout) {
                 Ok(Event::Snapshot(snapshot)) => {
                     app.set_snapshot(snapshot, Instant::now());
+                    None
+                }
+                Ok(Event::Version(version)) => {
+                    if proto_client::can_exec_again(version) {
+                        return Ok(Some(version));
+                    }
+                    app.set_snapshot(None, Instant::now());
+                    app.message = Some(ProtoError::Version(version).to_string());
                     None
                 }
                 Ok(Event::Failed(message)) => {
@@ -85,7 +95,7 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                     app.reorder(Instant::now());
                     None
                 }
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
             };
             if let Some(request) = request {
                 client::send(tmux_socket.to_path_buf(), request, tx.clone());
@@ -95,5 +105,8 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
 
     let _ = crossterm::execute!(std::io::stdout(), DisableFocusChange, DisableMouseCapture);
     ratatui::restore();
-    result
+    match result? {
+        Some(version) => Err(proto_client::exec_again(version)).context("cannot start kmux again"),
+        None => Ok(()),
+    }
 }

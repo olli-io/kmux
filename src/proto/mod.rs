@@ -24,8 +24,9 @@ pub enum ProtoError {
     Start(String),
     #[error("no tmux server")]
     NoServer,
-    #[error("the daemon has a different version")]
-    Restart,
+    /// The protocol version of the other side.
+    #[error("the daemon has protocol version {0}, this kmux has {own}", own = VERSION)]
+    Version(u32),
     #[error("{0}")]
     Daemon(String),
 }
@@ -80,7 +81,8 @@ pub enum Response {
     Ok,
     Error {
         message: String,
-        /// The daemon has a different version: the client must restart it.
+        /// The daemon has a different version: the `v` of this message. The
+        /// client restarts the side that is old.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         restart: bool,
     },
@@ -125,21 +127,26 @@ pub fn encode<T: Serialize>(body: &T) -> Result<Vec<u8>, ProtoError> {
     Ok(serde_json::to_vec(&Envelope { v: VERSION, body })?)
 }
 
-/// Decode a message. A message with a different version gives `Restart`,
+/// Decode a message. A message with a different version gives `Version`,
 /// but for `shutdown`, which each version accepts.
 pub fn decode_request(payload: &[u8]) -> Result<Request, ProtoError> {
     let value: serde_json::Value = serde_json::from_slice(payload)?;
-    let version = value.get("v").and_then(|v| v.as_u64());
+    let version = value.get("v").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
     let is_shutdown = value.get("type").and_then(|t| t.as_str()) == Some("shutdown");
-    if version != Some(VERSION as u64) && !is_shutdown {
-        return Err(ProtoError::Restart);
+    if version != VERSION && !is_shutdown {
+        return Err(ProtoError::Version(version));
     }
     Ok(serde_json::from_value(value)?)
 }
 
+/// Decode a message of the daemon. The answer to a client with a different
+/// version gives `Version`.
 pub fn decode_response(payload: &[u8]) -> Result<Response, ProtoError> {
     let envelope: Envelope<Response> = serde_json::from_slice(payload)?;
-    Ok(envelope.body)
+    match envelope.body {
+        Response::Error { restart: true, .. } => Err(ProtoError::Version(envelope.v)),
+        body => Ok(body),
+    }
 }
 
 /// `$XDG_RUNTIME_DIR/kmux`, or `/tmp/kmux-<uid>/run`.
@@ -201,7 +208,12 @@ mod tests {
     fn a_different_version_must_restart() {
         assert!(matches!(
             decode_request(br#"{"v":6,"type":"notify"}"#),
-            Err(ProtoError::Restart)
+            Err(ProtoError::Version(6))
+        ));
+        // The answer of the daemon of kmux with protocol 4.
+        assert!(matches!(
+            decode_response(br#"{"v":4,"type":"error","message":"restart it","restart":true}"#),
+            Err(ProtoError::Version(4))
         ));
         assert_eq!(
             decode_request(br#"{"v":6,"type":"shutdown"}"#).unwrap(),

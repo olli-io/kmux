@@ -26,6 +26,7 @@ pub trait Tmux {
     fn exec(&self, argv: &[String]) -> Result<String, TmuxError>;
 }
 
+#[derive(Clone)]
 pub struct RealTmux {
     socket: PathBuf,
 }

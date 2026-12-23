@@ -3,9 +3,12 @@
 
 use crate::config::Config;
 use crate::features::agents::popup::{self, Input};
-use crate::proto::{self, Request, SnapshotMsg, client::subscribe_loop};
+use crate::proto::{
+    self, ProtoError, Request, SnapshotMsg,
+    client::{Update, can_exec_again, exec_again, subscribe_loop},
+};
 use crate::tmux::{RealTmux, Tmux};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use crossterm::{
     cursor::{Hide, MoveTo, Show},
     event::{self, Event, KeyEvent, KeyEventKind},
@@ -20,6 +23,8 @@ use unicode_width::UnicodeWidthStr;
 
 enum Msg {
     State(Option<SnapshotMsg>),
+    /// The daemon has this protocol version, and this program is old.
+    Version(u32),
     Key(KeyEvent),
     Redraw,
 }
@@ -108,7 +113,15 @@ pub fn run(tmux: &RealTmux, config: &Config) -> Result<()> {
     let socket = tmux.socket().to_path_buf();
     let state_tx = tx.clone();
     std::thread::spawn(move || {
-        subscribe_loop(&socket, |state| state_tx.send(Msg::State(state)).is_ok());
+        subscribe_loop(&socket, &Request::Subscribe, |update| {
+            let msg = match update {
+                Update::Snapshot(snapshot) => Msg::State(Some(snapshot)),
+                Update::Lost => Msg::State(None),
+                Update::Version(version) => Msg::Version(version),
+                Update::Attach(_) => return true,
+            };
+            state_tx.send(msg).is_ok()
+        });
     });
     // Read the terminal: a resize draws again, the keys are for the picker.
     std::thread::spawn(move || {
@@ -127,8 +140,10 @@ pub fn run(tmux: &RealTmux, config: &Config) -> Result<()> {
     let mut out = std::io::stdout();
     enter(&mut out)?;
     let mut state = None;
+    let mut error: Option<String> = None;
     let mut shown: Option<Vec<String>> = None;
-    let result = (|| -> Result<()> {
+    // `Some`: the version of a daemon that is newer than this program.
+    let result = (|| -> Result<Option<u32>> {
         loop {
             if wants_picker(&state) {
                 leave(&mut out);
@@ -142,6 +157,9 @@ pub fn run(tmux: &RealTmux, config: &Config) -> Result<()> {
                         match rx.recv()? {
                             Msg::Key(key) => return Ok(Input::Key(key)),
                             Msg::Redraw => return Ok(Input::Redraw),
+                            // It comes again. The lost connection before
+                            // it closes the picker.
+                            Msg::Version(_) => {}
                             Msg::State(new) => {
                                 state = new;
                                 if !wants_picker(&state) {
@@ -171,21 +189,34 @@ pub fn run(tmux: &RealTmux, config: &Config) -> Result<()> {
                 done?;
                 continue;
             }
-            let lines = text(&state, false);
+            let lines = match &error {
+                Some(e) => vec!["error".to_string(), e.clone()],
+                None => text(&state, false),
+            };
             if shown.as_ref() != Some(&lines) {
                 draw(&mut out, &lines)?;
                 shown = Some(lines);
             }
             match rx.recv() {
-                Ok(Msg::State(new)) => state = new,
+                Ok(Msg::State(new)) => {
+                    error = None;
+                    state = new;
+                }
+                Ok(Msg::Version(version)) if can_exec_again(version) => return Ok(Some(version)),
+                Ok(Msg::Version(version)) => {
+                    error = Some(ProtoError::Version(version).to_string());
+                }
                 Ok(Msg::Redraw) => shown = None,
                 Ok(Msg::Key(_)) => {}
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(None),
             }
         }
     })();
     leave(&mut out);
-    result
+    match result? {
+        Some(version) => Err(exec_again(version)).context("cannot start kmux again"),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

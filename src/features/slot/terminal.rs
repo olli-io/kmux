@@ -11,11 +11,13 @@ use super::placeholder::{STATE_WAIT, asked, draw, enter, leave, text, wants_pick
 use crate::config::Config;
 use crate::features::agents::popup::{self, Input as PickerInput};
 use crate::features::kitty;
-use crate::proto::{Conn, KittyWindow, Request, Response, SnapshotMsg};
-use crate::tmux::{RealTmux, inside};
+use crate::proto::{
+    KittyWindow, ProtoError, Request, SnapshotMsg,
+    client::{Update, can_exec_again, exec_again, subscribe_loop},
+};
+use crate::tmux::{RealTmux, Tmux, inside};
 use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -23,6 +25,8 @@ use std::time::{Duration, Instant};
 
 enum Msg {
     State(Option<SnapshotMsg>),
+    /// The daemon has this protocol version, and this program is old.
+    Version(u32),
     /// The pane that the tmux client must show.
     Attach(String),
     /// The daemon could not show the agent of the picker.
@@ -37,36 +41,6 @@ enum Msg {
 struct Input {
     paused: AtomicBool,
     reading: Mutex<()>,
-}
-
-/// Register with the daemon and read its messages. Connect again with
-/// backoff: a new daemon does not know this terminal.
-fn connection(socket: &Path, request: &Request, tx: &Sender<Msg>) {
-    const MIN: Duration = Duration::from_millis(100);
-    const MAX: Duration = Duration::from_secs(2);
-    let mut backoff = MIN;
-    loop {
-        if let Ok(mut conn) = Conn::connect(socket)
-            && conn.send(request).is_ok()
-        {
-            while let Ok(response) = conn.recv() {
-                backoff = MIN;
-                let msg = match response {
-                    Response::Snapshot(snapshot) => Msg::State(Some(snapshot)),
-                    Response::Attach { session } => Msg::Attach(session),
-                    Response::Ok | Response::Error { .. } => continue,
-                };
-                if tx.send(msg).is_err() {
-                    return;
-                }
-            }
-        }
-        if tx.send(Msg::State(None)).is_err() {
-            return;
-        }
-        std::thread::sleep(backoff);
-        backoff = (backoff * 2).min(MAX);
-    }
 }
 
 fn is_ctrl_c(key: &KeyEvent) -> bool {
@@ -130,7 +104,9 @@ fn pick(
                         continue;
                     }
                 }
-                msg @ (Msg::Attach(_) | Msg::Error(_) | Msg::Quit) => stop = Some(msg),
+                msg @ (Msg::Attach(_) | Msg::Version(_) | Msg::Error(_) | Msg::Quit) => {
+                    stop = Some(msg)
+                }
             }
             closed = true;
             return Ok(PickerInput::Close);
@@ -153,7 +129,9 @@ fn pick(
             Ok(Msg::State(new)) => *state = new,
             Ok(Msg::Key(key)) if is_ctrl_c(&key) => stop = Some(Msg::Quit),
             Ok(Msg::Key(_) | Msg::Redraw) => {}
-            Ok(msg @ (Msg::Attach(_) | Msg::Error(_) | Msg::Quit)) => stop = Some(msg),
+            Ok(msg @ (Msg::Attach(_) | Msg::Version(_) | Msg::Error(_) | Msg::Quit)) => {
+                stop = Some(msg)
+            }
             Err(_) => break,
         }
     }
@@ -169,14 +147,36 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
         .display()
         .to_string();
     let request = Request::Slot {
-        tty,
+        tty: tty.clone(),
         kitty: kitty.clone(),
     };
 
     let (tx, rx) = mpsc::channel();
-    let socket = tmux.socket().to_path_buf();
+    let conn_tmux = tmux.clone();
     let conn_tx = tx.clone();
-    std::thread::spawn(move || connection(&socket, &request, &conn_tx));
+    // Register again after each lost connection: a new daemon does not know
+    // this terminal.
+    std::thread::spawn(move || {
+        subscribe_loop(conn_tmux.socket(), &request, |update| {
+            let mut exec = false;
+            let msg = match update {
+                Update::Snapshot(snapshot) => Msg::State(Some(snapshot)),
+                Update::Attach(pane) => Msg::Attach(pane),
+                Update::Lost => Msg::State(None),
+                Update::Version(version) => {
+                    exec = can_exec_again(version);
+                    Msg::Version(version)
+                }
+            };
+            let sent = conn_tx.send(msg).is_ok();
+            if exec {
+                // The main thread waits for the tmux client of this terminal.
+                let detach = ["detach-client", "-t", &tty].map(String::from);
+                let _ = conn_tmux.exec(&detach);
+            }
+            sent
+        });
+    });
     let keys = Arc::new(Input::default());
     let reader = Arc::clone(&keys);
     let input_tx = tx.clone();
@@ -187,7 +187,8 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
     let mut state: Option<SnapshotMsg> = None;
     let mut error: Option<String> = None;
     let mut shown: Option<Vec<String>> = None;
-    let result = (|| -> Result<()> {
+    // `Some`: the version of a daemon that is newer than this program.
+    let result = (|| -> Result<Option<u32>> {
         loop {
             // Read all messages before the terminal shows the state.
             let msg = match rx.try_recv() {
@@ -233,6 +234,11 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
                     }
                     state = new;
                 }
+                Msg::Version(version) if can_exec_again(version) => return Ok(Some(version)),
+                Msg::Version(version) => {
+                    state = None;
+                    error = Some(ProtoError::Version(version).to_string());
+                }
                 Msg::Error(e) => error = Some(e),
                 Msg::Redraw => shown = None,
                 Msg::Attach(pane) => {
@@ -250,8 +256,11 @@ pub fn run(tmux: &RealTmux, config: &Config, kitty: Option<KittyWindow>) -> Resu
                 }
             }
         }
-        Ok(())
+        Ok(None)
     })();
     leave(&mut out);
-    result
+    match result? {
+        Some(version) => Err(exec_again(version)).context("cannot start kmux again"),
+        None => Ok(()),
+    }
 }
