@@ -1,8 +1,8 @@
 //! Milestone 4: the sidebar lists agents, `Enter` shows one, no work with no events.
 
 mod common;
-use common::Env;
-use std::time::Duration;
+use common::{Env, report};
+use std::time::{Duration, Instant};
 
 #[test]
 fn the_sidebar_lists_agents_and_enter_shows_one() {
@@ -42,8 +42,10 @@ fn the_sidebar_lists_agents_and_enter_shows_one() {
 
     // The sidebar gets the focus again: the cursor goes to the agent on
     // view. `Enter` then shows that agent, thus the slot does not change.
-    env.keys(&sidebar, &["k"]);
+    // The loss of the focus also moves the cursor: `k` comes after it.
     env.tmux(&["select-pane", "-t", &env.slot().unwrap().id]);
+    std::thread::sleep(Duration::from_millis(300));
+    env.keys(&sidebar, &["k"]);
     env.tmux(&["select-pane", "-t", &sidebar]);
     std::thread::sleep(Duration::from_millis(300));
     env.keys(&sidebar, &["Enter"]);
@@ -61,6 +63,17 @@ fn the_sidebar_lists_agents_and_enter_shows_one() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(env.on_view(), b);
 
+    // `Enter` on the other agent: the cursor stays on it when the sidebar
+    // loses the focus. A second `Enter` thus changes nothing.
+    env.tmux(&["select-pane", "-t", &sidebar]);
+    std::thread::sleep(Duration::from_millis(300));
+    env.keys(&sidebar, &["k", "Enter"]);
+    env.wait("alpha is in the slot", || env.on_view() == a);
+    std::thread::sleep(Duration::from_millis(300));
+    env.keys(&sidebar, &["Enter"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(env.on_view(), a);
+
     // ?: help.
     env.keys(&sidebar, &["?"]);
     env.wait("the help", || env.capture(&sidebar).contains("Focus"));
@@ -71,7 +84,7 @@ fn the_sidebar_lists_agents_and_enter_shows_one() {
     env.keys(&sidebar, &["q"]);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(env.clients(&session), 1);
-    assert_eq!(env.on_view(), b);
+    assert_eq!(env.on_view(), a);
 }
 
 #[test]
@@ -136,13 +149,18 @@ fn the_sidebar_shows_no_daemon_and_connects_again() {
     });
 }
 
-/// With no events, the daemon starts no process but its one safety
-/// observation each 5 s, and the sidebar and the placeholder start none.
+/// With no events, the daemon makes no tmux call but its one safety
+/// observation each 5 s, and the sidebar and the placeholder start no
+/// process. The git worker also starts processes: this test does not count
+/// them.
 #[test]
 fn no_process_starts_with_no_events() {
     let env = Env::new();
-    env.agent("claude", "alpha");
+    let a = env.agent("claude", "alpha");
     env.open_ui();
+    // The daemon reads the status file: that must not be an event.
+    report(&env, &a, "done");
+    env.wait("status done", || env.agent_field(&a, "status") == "done");
     std::thread::sleep(Duration::from_millis(500));
 
     let children = |pane: &str| {
@@ -157,14 +175,20 @@ fn no_process_starts_with_no_events() {
     // The shell of the slot pane has the placeholder as its child.
     let slot = env.slot().unwrap().id;
     let in_slot = children(&slot);
+    let start = Instant::now();
     let before = env.tmux_calls();
-    for _ in 0..50 {
+    while start.elapsed() < Duration::from_secs(4) {
         assert_eq!(children(&sidebar), "", "the sidebar started a process");
         assert_eq!(children(&slot), in_slot, "the slot started a process");
         std::thread::sleep(Duration::from_millis(100));
     }
     let calls = env.tmux_calls() - before;
-    assert!(calls <= 1, "{calls} tmux invocations in 5 s with no events");
+    let elapsed = start.elapsed();
+    let limit = elapsed.as_secs() as usize / 5 + 1;
+    assert!(
+        calls <= limit,
+        "{calls} tmux invocations in {elapsed:?} with no events"
+    );
 }
 
 /// The git worker gives the diff statistics of the agent directory.

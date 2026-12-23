@@ -435,6 +435,18 @@ pub fn ids(snapshot: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// Report a status as the hook of an agent does.
+pub fn report(env: &Env, agent: &str, state: &str) {
+    let out = env
+        .kmux_cmd()
+        .args(["status", state])
+        .env("KMUX_AGENT", agent)
+        .env("KMUX_STATUS_DIR", env.path("status"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
 pub fn exists(path: &Path) -> bool {
     path.exists()
 }

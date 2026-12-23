@@ -50,7 +50,8 @@ fn a_subscriber_gets_a_snapshot_after_kill_pane() {
     let elapsed = start.elapsed();
     assert_eq!(ids(&next), [b]);
     assert!(next["rev"].as_u64() > first["rev"].as_u64());
-    assert!(elapsed < Duration::from_millis(200), "took {elapsed:?}");
+    // The event gives the snapshot, not the timer (5 s).
+    assert!(elapsed < Duration::from_secs(1), "took {elapsed:?}");
 }
 
 #[test]

@@ -1,18 +1,8 @@
 //! Milestone 5: hooks setup, status files, the seen rule, the window name.
 
 mod common;
-use common::{EXE, Env};
-
-fn report(env: &Env, agent: &str, state: &str) {
-    let out = env
-        .kmux_cmd()
-        .args(["status", state])
-        .env("KMUX_AGENT", agent)
-        .env("KMUX_STATUS_DIR", env.path("status"))
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-}
+use common::{EXE, Env, report};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn window_name(env: &Env) -> String {
     env.tmux(&[
@@ -132,7 +122,23 @@ fn the_tile_shows_each_state_and_the_seen_rule_works() {
     env.wait("the window name", || window_name(&env) == "kmux");
     assert!(icon_line("beta").starts_with("█  ▘▞"));
 
-    // done while on view: seen at once.
+    // done while on view: seen at once. The mark of `waiting` must not be
+    // later than the new status: wait until its second comes.
+    let seen = env.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        &env.pane_of(&b).id,
+        "#{@kmux_seen}",
+    ]);
+    let seen: u64 = seen.trim().parse().unwrap();
+    env.wait("the second of the mark", || {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            >= seen
+    });
     report(&env, &b, "done");
     env.wait("the done icon", || icon_line("beta").starts_with("█  ▖▌"));
     env.wait("seen", || env.agent_field(&b, "seen") == true);

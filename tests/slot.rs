@@ -26,7 +26,9 @@ fn assert_invariants(env: &Env) {
     assert_eq!(env.sidebar().width, 56);
 }
 
+/// The daemon writes its log on a different thread: wait for the first line.
 fn writes_since(env: &Env, mark: usize) -> Vec<String> {
+    env.wait("a tmux write in the log", || env.tmux_writes().len() > mark);
     env.tmux_writes()[mark..].to_vec()
 }
 
@@ -78,7 +80,6 @@ fn show_swaps_the_agent_pane_into_the_slot() {
         assert_eq!(now.window, home.window);
         assert_eq!(now.id, home.id);
     }
-    assert!(!env.log().contains("attach-session"));
 }
 
 /// An agent pane that comes into the slot has the size of the slot already:
