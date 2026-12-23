@@ -132,12 +132,10 @@ impl Status {
     }
 }
 
-/// The git status of a worktree. The same fields as the workmux `GitStatus`.
+/// The git status of a worktree.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitStatus {
-    /// Commits ahead of the upstream.
     pub ahead: usize,
-    /// Commits behind the upstream.
     pub behind: usize,
     /// A merge with the base branch would have a conflict.
     pub has_conflict: bool,
@@ -149,7 +147,6 @@ pub struct GitStatus {
     pub lines_removed: usize,
     /// Lines added and not committed (working tree and untracked files).
     pub uncommitted_added: usize,
-    /// Lines removed and not committed.
     pub uncommitted_removed: usize,
     /// The branch that the commits are compared with.
     pub base_branch: String,
@@ -193,7 +190,7 @@ impl Agent {
         }
     }
 
-    /// The name on line 1 of a tile.
+    /// The name for the picker and the question before a kill.
     pub fn label(&self) -> String {
         match &self.worktree {
             Some(worktree) => format!("{}@{worktree}", self.project),

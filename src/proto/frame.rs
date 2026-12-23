@@ -1,4 +1,4 @@
-//! Framing: a 4-byte big-endian length, then JSON. This is the workmux framing.
+//! Framing: a 4-byte big-endian length, then JSON.
 
 use std::io::{Read, Write};
 

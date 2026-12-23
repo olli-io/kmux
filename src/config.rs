@@ -52,7 +52,6 @@ pub struct Key {
 }
 
 impl Key {
-    /// The text for the list of the keys.
     pub fn text(&self) -> &str {
         self.label.as_deref().unwrap_or(&self.command).trim()
     }
@@ -88,7 +87,6 @@ impl From<KeyForm> for Key {
     }
 }
 
-/// The vertical position of the list in the sidebar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Align {
@@ -211,7 +209,6 @@ impl Config {
         }
     }
 
-    /// The command of a bare agent.
     pub fn command(&self, kind: Kind) -> &str {
         let default = match kind {
             Kind::Claude => "claude --continue || claude",
@@ -221,7 +218,6 @@ impl Config {
         self.agent(kind).command.as_deref().unwrap_or(default)
     }
 
-    /// The command of a sandboxed agent, if the config has one.
     pub fn sandbox_command(&self, kind: Kind) -> Option<&str> {
         self.agent(kind).sandbox_command.as_deref()
     }

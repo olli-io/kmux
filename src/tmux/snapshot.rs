@@ -90,7 +90,6 @@ pub struct Snapshot {
     pub slot_tty: Option<String>,
 }
 
-/// The UI window.
 #[derive(Debug)]
 pub struct Ui<'a> {
     pub session_id: &'a str,
