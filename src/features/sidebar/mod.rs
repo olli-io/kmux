@@ -63,16 +63,14 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                     app.message = Some(message);
                     None
                 }
-                Ok(Event::Input(TermEvent::Key(key))) => {
-                    match app.command(key) {
-                        Some((command, dir, pane)) => {
-                            app.message = None;
-                            client::run(command, dir, pane, tx.clone());
-                            None
-                        }
-                        None => app.key(key, Instant::now()),
+                Ok(Event::Input(TermEvent::Key(key))) => match app.command(key) {
+                    Some((command, dir, pane)) => {
+                        app.message = None;
+                        client::run(command, dir, pane, tx.clone());
+                        None
                     }
-                }
+                    None => app.key(key, Instant::now()),
+                },
                 Ok(Event::Input(TermEvent::Mouse(mouse))) => app.click(mouse.row, Instant::now()),
                 Ok(Event::Input(TermEvent::FocusGained)) => {
                     app.focus_changed(true);
