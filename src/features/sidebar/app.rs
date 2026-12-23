@@ -123,6 +123,10 @@ impl App {
 
     /// Compute the order again. The cursor stays on its agent.
     pub fn reorder(&mut self, now: Instant) {
+        // Keep the order while the daemon restarts, else the cursor is lost.
+        if self.snapshot.is_none() {
+            return;
+        }
         let selected = self.order.get(self.cursor).cloned();
         let mut sorted = self.order_source().to_vec();
         sort_agents(&mut sorted);
@@ -335,6 +339,20 @@ pub mod tests {
         assert!(app.frozen_until(later).is_none());
         app.reorder(later);
         assert_eq!(names(&app), ["c", "b", "a"]);
+        assert_eq!(app.selected().unwrap().project, "b");
+    }
+
+    #[test]
+    fn the_cursor_stays_when_the_daemon_restarts() {
+        let now = Instant::now();
+        let snap = snapshot(vec![agent("a", None, 0), agent("b", None, 0)]);
+        let mut app = App::default();
+        app.set_snapshot(Some(snap.clone()), now);
+        app.cursor = 1;
+        app.set_snapshot(None, now);
+        app.reorder(now);
+        assert!(app.selected().is_none());
+        app.set_snapshot(Some(snap), now);
         assert_eq!(app.selected().unwrap().project, "b");
     }
 
