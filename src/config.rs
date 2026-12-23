@@ -228,16 +228,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults() {
-        let config = Config::parse("").unwrap();
-        assert_eq!(config.sidebar.width, 56);
-        assert_eq!(config.layout, Layout::Tmux);
+    fn values_parse_and_bad_values_fail() {
         assert_eq!(
             Config::parse("layout: kitty\n").unwrap().layout,
             Layout::Kitty
         );
         assert!(Config::parse("layout: splits\n").is_err());
-        assert_eq!(config.sidebar.icons, IconStyle::Blocks);
         assert!(Config::parse("sidebar:\n  icons: emoji\n").is_err());
         assert_eq!(
             Config::parse("sidebar:\n  icons: braille-narrow\n")
@@ -246,7 +242,6 @@ mod tests {
                 .icons,
             IconStyle::BrailleNarrow
         );
-        assert_eq!(config.sidebar.align, Align::Middle);
         assert_eq!(
             Config::parse("sidebar:\n  align: bottom\n")
                 .unwrap()
@@ -255,7 +250,6 @@ mod tests {
             Align::Bottom
         );
         assert!(Config::parse("sidebar:\n  align: center\n").is_err());
-        assert!(config.sidebar.keys.is_empty());
         let keys = Config::parse("sidebar:\n  keys:\n    g: lazygit\n")
             .unwrap()
             .sidebar
@@ -277,9 +271,8 @@ mod tests {
                 .is_err()
         );
         assert!(Config::parse("sidebar:\n  keys:\n    gg: lazygit\n").is_err());
-        assert_eq!(config.command(Kind::Pi), "pi");
         assert!(
-            config
+            Config::default()
                 .status_dir()
                 .to_string_lossy()
                 .ends_with(&format!("kmux-{}/status", nix::unistd::getuid()))

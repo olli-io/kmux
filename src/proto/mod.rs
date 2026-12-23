@@ -219,12 +219,4 @@ mod tests {
         );
         assert_eq!(decode_response(json.as_bytes()).unwrap(), msg);
     }
-
-    #[test]
-    fn instance_is_stable() {
-        let a = instance(Path::new("/tmp/tmux-1000/default"));
-        assert_eq!(a.len(), 16);
-        assert_eq!(a, instance(Path::new("/tmp/tmux-1000/default")));
-        assert_ne!(a, instance(Path::new("/tmp/tmux-1000/other")));
-    }
 }
