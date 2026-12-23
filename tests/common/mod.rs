@@ -9,14 +9,64 @@
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 pub const EXE: &str = env!("CARGO_BIN_EXE_kmux");
 const PANE_DEBUG: &str = "#{session_name} #{window_id} #{pane_id} w=#{pane_width} role=#{@kmux_role} ui=#{@kmux_ui} #{@kmux_agent} seen=#{@kmux_seen}";
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+/// The directory and the tmux socket of each live `Env`.
+static LIVE: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+static ON_SIGNAL: Once = Once::new();
+
+/// On Ctrl+C no `Drop` runs: stop the servers and the daemons here.
+fn clean_up_on_signal() {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM]).unwrap();
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            // The lock stays until the exit: no test can start a new server.
+            let live = LIVE.lock().unwrap();
+            for (dir, socket) in live.iter() {
+                stop(dir, socket);
+                let _ = std::fs::remove_dir_all(dir);
+            }
+            std::process::exit(128 + signal);
+        }
+    });
+}
+
+/// Stop the daemon and the tmux server of an `Env`.
+fn stop(dir: &Path, socket: &Path) {
+    let mut daemon = Command::new(EXE);
+    daemon.args(["daemon", "stop"]);
+    let mut server = Command::new("tmux");
+    server.arg("-S").arg(socket).arg("kill-server");
+    for mut cmd in [daemon, server] {
+        apply(&mut cmd, dir, socket);
+        let _ = cmd.stdin(Stdio::null()).output();
+    }
+}
+
+/// The environment of each process of a test.
+fn apply(cmd: &mut Command, dir: &Path, socket: &Path) {
+    cmd.env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("KITTY_LISTEN_ON")
+        .env_remove("KITTY_WINDOW_ID")
+        .env("TMUX_TMPDIR", dir)
+        .env("KMUX_TMUX_SOCKET", socket)
+        .env("XDG_RUNTIME_DIR", dir.join("run"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("CLAUDE_CONFIG_DIR", dir.join("claude"))
+        .env("OPENCODE_CONFIG_DIR", dir.join("opencode"))
+        .env("PI_CODING_AGENT_DIR", dir.join("pi"))
+        .env("KMUX_LOG", "debug");
+}
 
 pub struct Env {
     dir: tempfile::TempDir,
@@ -54,6 +104,10 @@ impl Env {
             .path()
             .join(format!("tmux-{}", nix::unistd::getuid()))
             .join(&label);
+        ON_SIGNAL.call_once(clean_up_on_signal);
+        LIVE.lock()
+            .unwrap()
+            .push((dir.path().to_path_buf(), socket.clone()));
         let env = Env { dir, socket, label };
         for sub in ["run", "state", "config/kmux", "projects", "claude"] {
             std::fs::create_dir_all(env.path(sub)).unwrap();
@@ -89,21 +143,8 @@ impl Env {
         self.dir.path().join(sub)
     }
 
-    /// The environment of each process of a test.
     fn apply(&self, cmd: &mut Command) {
-        cmd.env_remove("TMUX")
-            .env_remove("TMUX_PANE")
-            .env_remove("KITTY_LISTEN_ON")
-            .env_remove("KITTY_WINDOW_ID")
-            .env("TMUX_TMPDIR", self.dir.path())
-            .env("KMUX_TMUX_SOCKET", &self.socket)
-            .env("XDG_RUNTIME_DIR", self.path("run"))
-            .env("XDG_STATE_HOME", self.path("state"))
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
-            .env("OPENCODE_CONFIG_DIR", self.path("opencode"))
-            .env("PI_CODING_AGENT_DIR", self.path("pi"))
-            .env("KMUX_LOG", "debug");
+        apply(cmd, self.dir.path(), &self.socket);
     }
 
     pub fn tmux(&self, args: &[&str]) -> String {
@@ -389,8 +430,10 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        let _ = self.kmux(&["daemon", "stop"]);
-        let _ = self.try_tmux(&["kill-server"]);
+        stop(self.dir.path(), &self.socket);
+        LIVE.lock()
+            .unwrap()
+            .retain(|(dir, _)| dir != self.dir.path());
     }
 }
 
