@@ -2,6 +2,7 @@
 //! the main thread.
 
 use crate::proto::{Conn, Request, SnapshotMsg, client::subscribe_loop};
+use crossterm::event::{Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc::Sender;
@@ -9,7 +10,7 @@ use std::sync::mpsc::Sender;
 pub enum Event {
     /// A snapshot, or `None` when the connection dropped.
     Snapshot(Option<SnapshotMsg>),
-    Input(crossterm::event::Event),
+    Input(TermEvent),
     /// The terminal cannot be read.
     InputFailed(std::io::Error),
     /// A request failed.
@@ -60,6 +61,17 @@ pub fn run(command: String, dir: PathBuf, pane: String, tx: Sender<Event>) {
     });
 }
 
+/// The sidebar uses this event. Each event draws the sidebar again, and the
+/// mouse capture sends an event for each motion.
+fn is_used(event: &TermEvent) -> bool {
+    match event {
+        TermEvent::Key(key) => key.kind == KeyEventKind::Press,
+        TermEvent::Mouse(mouse) => mouse.kind == MouseEventKind::Down(MouseButton::Left),
+        TermEvent::FocusGained | TermEvent::FocusLost | TermEvent::Resize(..) => true,
+        TermEvent::Paste(_) => false,
+    }
+}
+
 /// Read the terminal.
 pub fn input(tx: Sender<Event>) {
     std::thread::spawn(move || {
@@ -71,7 +83,7 @@ pub fn input(tx: Sender<Event>) {
                     return;
                 }
             };
-            if tx.send(Event::Input(event)).is_err() {
+            if is_used(&event) && tx.send(Event::Input(event)).is_err() {
                 return;
             }
         }

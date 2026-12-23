@@ -13,7 +13,7 @@ use app::App;
 use client::Event;
 use crossterm::event::{
     DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture,
-    Event as TermEvent, KeyEventKind, MouseButton, MouseEventKind,
+    Event as TermEvent,
 };
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -63,7 +63,7 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                     app.message = Some(message);
                     None
                 }
-                Ok(Event::Input(TermEvent::Key(key))) if key.kind == KeyEventKind::Press => {
+                Ok(Event::Input(TermEvent::Key(key))) => {
                     match app.command(key) {
                         Some((command, dir, pane)) => {
                             app.message = None;
@@ -73,11 +73,7 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                         None => app.key(key, Instant::now()),
                     }
                 }
-                Ok(Event::Input(TermEvent::Mouse(mouse)))
-                    if mouse.kind == MouseEventKind::Down(MouseButton::Left) =>
-                {
-                    app.click(mouse.row, Instant::now())
-                }
+                Ok(Event::Input(TermEvent::Mouse(mouse))) => app.click(mouse.row, Instant::now()),
                 Ok(Event::Input(TermEvent::FocusGained)) => {
                     app.focus_changed(true);
                     None
