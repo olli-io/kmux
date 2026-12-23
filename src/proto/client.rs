@@ -5,7 +5,7 @@ use super::{ProtoError, Request, Response, SnapshotMsg, decode_response, encode,
 use crate::domain::TMUX_SOCKET_ENV;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub struct Conn {
@@ -59,30 +59,20 @@ impl Conn {
     }
 }
 
-fn spawn_daemon(tmux_socket: &Path) -> Result<(), ProtoError> {
+fn spawn_daemon(tmux_socket: &Path) -> Result<Child, ProtoError> {
     let exe = crate::domain::self_exe().map_err(|e| ProtoError::Start(e.to_string()))?;
-    let mut child = Command::new(exe)
+    Command::new(exe)
         .arg("_daemon")
         .env(TMUX_SOCKET_ENV, tmux_socket)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| ProtoError::Start(e.to_string()))?;
-    // The daemon is a session leader of its own. Reap it if it stops early
-    // (a different daemon has the lock).
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+        .map_err(|e| ProtoError::Start(e.to_string()))
 }
 
-/// Connect to the daemon. Start it if it does not run.
-pub fn connect_or_start(tmux_socket: &Path) -> Result<Conn, ProtoError> {
-    if let Ok(conn) = Conn::connect(tmux_socket) {
-        return Ok(conn);
-    }
-    spawn_daemon(tmux_socket)?;
+/// Wait until the socket accepts a connection, or the new daemon fails.
+fn wait_for_daemon(tmux_socket: &Path, child: &mut Child) -> Result<Conn, ProtoError> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match Conn::connect(tmux_socket) {
@@ -90,9 +80,32 @@ pub fn connect_or_start(tmux_socket: &Path) -> Result<Conn, ProtoError> {
             Err(e) if Instant::now() >= deadline => {
                 return Err(ProtoError::Start(format!("no socket after 5 s ({e})")));
             }
-            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => {}
         }
+        // With exit status 0, a different daemon has the lock: its socket
+        // comes.
+        if let Ok(Some(status)) = child.try_wait()
+            && !status.success()
+        {
+            return Err(ProtoError::Start(format!("{status}, see daemon.log")));
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Connect to the daemon. Start it if it does not run.
+pub fn connect_or_start(tmux_socket: &Path) -> Result<Conn, ProtoError> {
+    if let Ok(conn) = Conn::connect(tmux_socket) {
+        return Ok(conn);
+    }
+    let mut child = spawn_daemon(tmux_socket)?;
+    let conn = wait_for_daemon(tmux_socket, &mut child);
+    // The daemon is a session leader of its own. Reap it if it stops early
+    // (a different daemon has the lock).
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    conn
 }
 
 /// Stop the daemon and wait until its socket is gone. Returns false if no

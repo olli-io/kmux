@@ -112,7 +112,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Command::RunDaemon) => {
             let _guard = init_log();
-            daemon::run(tmux)?;
+            // The standard error of the daemon is `/dev/null`.
+            daemon::run(tmux).inspect_err(|e| tracing::error!("the daemon stopped: {e:#}"))?;
         }
         Some(Command::Notify) => notify(&tmux),
         Some(Command::Placeholder) => {
