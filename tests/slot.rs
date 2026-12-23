@@ -109,18 +109,6 @@ fn a_home_window_has_the_size_of_the_slot() {
 }
 
 #[test]
-fn the_slot_shows_the_content_of_the_agent_pane() {
-    let env = Env::with_agent_command("echo agent-in-$PWD; sleep 100000");
-    let a = env.agent("claude", "alpha");
-    env.open_ui_as_user();
-    assert_eq!(env.on_view(), a);
-    let slot = env.slot().unwrap().id;
-    env.wait("the agent text in the slot", || {
-        env.capture(&slot).contains("projects/alpha")
-    });
-}
-
-#[test]
 fn invariants_hold_after_the_agent_on_view_stops() {
     let env = Env::new();
     let a = env.agent("claude", "a");

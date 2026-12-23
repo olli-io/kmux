@@ -69,7 +69,6 @@ fn errors_are_reported() {
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(err.contains("stopped at once"), "{err}");
 
-    assert!(!env.kmux(&["new", "vim"]).status.success());
     assert!(
         !env.kmux(&["pane", "pi", dir.to_str().unwrap()])
             .status

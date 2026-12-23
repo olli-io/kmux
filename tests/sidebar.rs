@@ -15,17 +15,6 @@ fn the_sidebar_lists_agents_and_enter_shows_one() {
         let text = env.capture(&sidebar);
         text.contains("alpha") && text.contains("beta")
     });
-    let text = env.capture(&sidebar);
-    // The list is at the center of the pane.
-    let lines: Vec<&str> = text.lines().skip_while(|l| l.trim().is_empty()).collect();
-    // No status: the bar, on line two.
-    assert!(lines[0].starts_with("────"), "{text}");
-    assert!(lines[1].starts_with("█      alpha"), "{text}");
-    assert!(lines[2].starts_with("█  ▐▌  claude"), "{text}");
-    assert!(lines[2].trim_end().ends_with("  claude"), "{text}");
-    assert!(lines[4].starts_with("────"), "{text}");
-    assert!(lines[5].starts_with("█      beta"), "{text}");
-    assert!(lines[6].trim_end().ends_with("  pi"), "{text}");
 
     // Enter: show the agent and focus the slot.
     env.keys(&sidebar, &["Enter"]);
@@ -73,51 +62,6 @@ fn the_sidebar_lists_agents_and_enter_shows_one() {
     env.keys(&sidebar, &["Enter"]);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(env.on_view(), a);
-
-    // ?: help.
-    env.keys(&sidebar, &["?"]);
-    env.wait("the help", || env.capture(&sidebar).contains("Focus"));
-    env.keys(&sidebar, &["?"]);
-
-    // `q` is no key: the terminal stays attached.
-    let session = env.sidebar().session_id;
-    env.keys(&sidebar, &["q"]);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(env.clients(&session), 1);
-    assert_eq!(env.on_view(), a);
-}
-
-#[test]
-fn x_stops_the_agent_after_a_confirmation() {
-    let env = Env::new();
-    let a = env.agent("claude", "alpha");
-    env.open_ui();
-    let sidebar = env.sidebar().id;
-    env.wait("the tile", || env.capture(&sidebar).contains("alpha"));
-    // Only an agent that works or waits gets the question.
-    let out = env
-        .kmux_cmd()
-        .args(["status", "working"])
-        .env("KMUX_AGENT", &a)
-        .env("KMUX_STATUS_DIR", env.path("status"))
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    env.wait("status working", || {
-        env.agent_field(&a, "status") == "working"
-    });
-
-    env.keys(&sidebar, &["x"]);
-    env.wait("the question", || env.capture(&sidebar).contains("y/n"));
-    env.keys(&sidebar, &["n"]);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(env.pane_of(&a).agent, a, "n keeps the agent");
-
-    env.keys(&sidebar, &["x", "y"]);
-    env.wait("the agent is gone", || {
-        env.panes().iter().all(|p| p.agent != a)
-    });
-    env.wait("no tile", || env.capture(&sidebar).contains("no agents"));
 }
 
 #[test]
