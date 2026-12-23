@@ -10,6 +10,8 @@ pub enum Event {
     /// A snapshot, or `None` when the connection dropped.
     Snapshot(Option<SnapshotMsg>),
     Input(crossterm::event::Event),
+    /// The terminal cannot be read.
+    InputFailed(std::io::Error),
     /// A request failed.
     Failed(String),
 }
@@ -61,9 +63,16 @@ pub fn run(command: String, dir: PathBuf, pane: String, tx: Sender<Event>) {
 /// Read the terminal.
 pub fn input(tx: Sender<Event>) {
     std::thread::spawn(move || {
-        while let Ok(event) = crossterm::event::read() {
+        loop {
+            let event = match crossterm::event::read() {
+                Ok(event) => event,
+                Err(e) => {
+                    let _ = tx.send(Event::InputFailed(e));
+                    return;
+                }
+            };
             if tx.send(Event::Input(event)).is_err() {
-                break;
+                return;
             }
         }
     });

@@ -8,7 +8,7 @@ pub mod keymap;
 pub mod ui;
 
 use crate::domain::now_secs;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use app::App;
 use client::Event;
 use crossterm::event::{
@@ -87,6 +87,7 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
                     None
                 }
                 Ok(Event::Input(_)) => None,
+                Ok(Event::InputFailed(e)) => return Err(e).context("cannot read the terminal"),
                 Err(RecvTimeoutError::Timeout) => {
                     app.reorder(Instant::now());
                     None
