@@ -21,22 +21,19 @@ and gets its place in the grid on the next poll.
 ## Prerequisites
 
 - **tmux** 3.2 or newer
-- **Go** 1.21+ (to build)
+- **Rust** with `cargo` (to build)
 
 ## Install
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/olli-io/kmux/main/install.sh | sh
-```
-
-Or, from a checkout:
+From a checkout:
 
 ```sh
 ./install.sh
 ```
 
-It builds from source and installs `kmux` to `~/.local/bin` (override with
-`INSTALL_DIR` or `PREFIX`). Make sure the install dir is on your `PATH`.
+It builds from source with `cargo install`, which puts `kmux` in
+`~/.cargo/bin`. Make sure that directory is on your `PATH`. If kmux runs, the
+script starts its sidebar and slot pane again on the new build.
 
 ## Run
 
