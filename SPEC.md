@@ -555,7 +555,13 @@ One list with a filter: `~`, `~/.config`, then the directories of
 `project_roots`. A directory that has an agent shows the agent in its row:
 the path, then the age, the kind and the title. The agents of other
 directories are first. A query that is a path (`/x`, `~/x`) adds that
-directory. The picker requests extended keys (modifyOtherKeys, kitty
+directory. A directory of `project_roots` shows its name, not its path.
+A directory of the list that is a linked worktree (its `.git` file) is
+after its main worktree, if the list has the main worktree. Its row shows
+an indent of two columns, a yellow guide (`| `, or `╰ ` for the last one)
+and its branch (from the `HEAD` file of its git
+directory), or its directory name if it has no branch. The filter reads
+the path, and for these rows also the branch. The picker requests extended keys (modifyOtherKeys, kitty
 protocol) for `Shift+Enter`. No preview, no fzf, no workmux.
 
 The picker is in the slot, in the two layouts: in the slot pane, or in the
@@ -580,7 +586,8 @@ agent exists: `Esc` only clears the filter.
 | `Shift+Enter`, `Ctrl+b` | Start `claude` bare in the directory of the row |
 | `Tab` | Select the kind for the directory of the row. `Enter` or `1`-`3` start it, `Ctrl+b` starts it bare |
 | `Ctrl+o` | Project: start the agent, do not show it, keep the picker |
-| `Ctrl+n` | Deprecated, use worktrunk (`wt switch --create <name>`). New worktree: ask for a name, `git worktree add` the directory `<main worktree>.<name>` on the branch `<name>` (new if it does not exist), start an agent there |
+| `Ctrl+n` | New worktree: ask for a name in a small box (50 x 4) that floats at the center of the list. `Enter` runs `wt --yes switch --no-cd --format json [--create] <name>` (worktrunk) in the main worktree of the row; `--create` if the branch does not exist. Start an agent in the `path` of the answer. While `wt` runs, the box shows its command. `Backspace` in an empty box goes back to the list |
+| `Ctrl+d` | Delete worktree: only for a row whose directory is a linked worktree. Ask in a small box (60 columns) that floats at the center of the list: `y` deletes, a different key goes back. `y` runs `wt --yes remove --foreground <directory>` (worktrunk) in the main worktree; `wt` also deletes the branch if it adds no changes to the default branch. Then stop the agents of the directory and read the list again. If `wt` refuses (changes that are not committed), the box shows its message and asks again: `y` runs the command with `--force`. While `wt` runs, the box shows `wt remove ...` |
 | `Ctrl+x` | Stop the agent (no confirmation) |
 | arrows, `Ctrl+j` / `Ctrl+k`, `Ctrl+p` (up) | Move |
 | `Esc` | Cancel |
@@ -732,7 +739,7 @@ Each milestone is usable and has an acceptance test.
 | Row templates (`{primary} {fill} {elapsed}`) | workmux `sidebar/template/` | `features/sidebar/template/` |
 | PR and check status | workmux `sidebar/daemon/workers.rs`, `github` | `features/github/`, a daemon worker; new snapshot fields |
 | Groups, fold, sort modes | workmux `sidebar/app.rs`, `snapshot.rs` | `features/sidebar/` |
-| Worktree `add` / `merge` / `remove` | workmux `command/add.rs` and others | None: worktrunk (`wt`) does these. `agents/worktree.rs` (`Ctrl+n`) is deprecated |
+| Worktree `add` / `merge` / `remove` | workmux `command/add.rs` and others | None: worktrunk (`wt`) does these. `agents/worktree.rs` calls `wt switch --create` (`Ctrl+n`) and `wt remove` (`Ctrl+d`) |
 | More agent kinds | workmux `agent_setup/` | `features/status/setup/` |
 | Quiet and interrupted detection | workmux `daemon/observe.rs` | `features/status/quiet.rs` |
 | Status from pane text | old kmux `internal/status/detect` | `features/status/detect/` |

@@ -92,9 +92,12 @@ fn pick(
     let on_error: popup::OnError = Box::new(move |e| {
         let _ = error_tx.send(Msg::Error(e));
     });
-    let done = popup::run_with(tmux, config, true, Some(on_error), || {
+    let done = popup::run_with(tmux, config, true, Some(on_error), |tick| {
         loop {
-            match rx.recv()? {
+            let Some(msg) = popup::recv(rx, tick)? else {
+                return Ok(PickerInput::Redraw);
+            };
+            match msg {
                 Msg::Key(key) if is_ctrl_c(&key) => stop = Some(Msg::Quit),
                 Msg::Key(key) => return Ok(PickerInput::Key(key)),
                 Msg::Redraw => return Ok(PickerInput::Redraw),

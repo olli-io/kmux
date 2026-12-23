@@ -1,33 +1,30 @@
-//! A new git worktree for the picker: plain `git worktree add`.
-//!
-//! Deprecated: worktrunk (`wt`) manages the worktrees. Do not add functions
-//! here.
+//! The git worktrees of the picker, with worktrunk: a new one (`wt switch
+//! --create`), and the removal of one (`wt remove`).
 
 use crate::domain::Location;
 use crate::features::git::command as git;
 use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-/// The directory of the worktree `name`: `<main worktree>.<name>`, beside the
-/// main worktree. `/` in the name becomes `-`.
-pub fn path(main: &Path, name: &str) -> PathBuf {
-    let mut dir = main.as_os_str().to_os_string();
-    dir.push(".");
-    dir.push(name.replace('/', "-"));
-    PathBuf::from(dir)
+/// The answer of `wt switch --format json`.
+#[derive(Deserialize)]
+struct Switched {
+    path: PathBuf,
 }
 
-/// Make the worktree `name` in the project of `dir`, on the branch `name`.
-/// The branch is new if it does not exist. Returns the worktree directory.
-#[deprecated(note = "use worktrunk: `wt switch --create <name>`")]
+/// Make the worktree of the branch `name` in the project of `dir`, with
+/// worktrunk. The branch is new if it does not exist. Returns the worktree
+/// directory: the config of worktrunk gives it (`worktree-path`). A worktree
+/// that exists is not an error.
+///
+/// `--yes`: the picker cannot show the approval prompt of the project hooks.
+/// `--no-cd`: `wt` cannot change the directory of kmux.
 pub fn add(dir: &Path, name: &str) -> Result<PathBuf> {
     let main = Location::resolve(dir)?.main;
     if !main.join(".git").exists() {
         bail!("{} is not in a git repository", dir.display());
-    }
-    let path = path(&main, name);
-    if path.exists() {
-        bail!("{} exists", path.display());
     }
     let branch = git(&main)
         .args(["show-ref", "--verify", "--quiet"])
@@ -35,35 +32,72 @@ pub fn add(dir: &Path, name: &str) -> Result<PathBuf> {
         .status()
         .context("cannot run git")?
         .success();
-    let mut cmd = git(&main);
-    cmd.args(["worktree", "add"]);
-    if branch {
-        cmd.arg(&path).arg(name);
-    } else {
-        cmd.args(["-b", name]).arg(&path);
+    let mut cmd = Command::new("wt");
+    cmd.arg("-C")
+        .arg(&main)
+        .args(["--yes", "switch", "--no-cd", "--format", "json"]);
+    if !branch {
+        cmd.arg("--create");
     }
-    let out = cmd.output().context("cannot run git")?;
+    let out = cmd
+        .arg(name)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .context("cannot run wt (worktrunk)")?;
     if !out.status.success() {
-        bail!("git: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!("wt: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(path)
+    let switched: Switched =
+        serde_json::from_slice(&out.stdout).context("wt gave no worktree path")?;
+    Ok(switched.path)
+}
+
+/// Remove the linked worktree `dir` with worktrunk. `wt` also deletes the
+/// branch if it adds no changes to the default branch. `wt` refuses a
+/// worktree that has uncommitted changes: `force` removes it, and the changes
+/// are lost.
+///
+/// `--yes`: the picker cannot show the approval prompt of the project hooks.
+/// `--foreground`: the worktree is gone when this function returns.
+pub fn remove(dir: &Path, force: bool) -> Result<()> {
+    let location = Location::resolve(dir)?;
+    if location.worktree.is_none() || location.dir != dir {
+        bail!("{} is not a linked worktree", dir.display());
+    }
+    let mut cmd = Command::new("wt");
+    cmd.arg("-C")
+        .arg(&location.main)
+        .args(["--yes", "remove", "--foreground"]);
+    if force {
+        cmd.arg("--force");
+    }
+    let out = cmd
+        .arg(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .context("cannot run wt (worktrunk)")?;
+    if !out.status.success() {
+        bail!("wt: {}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
-#[allow(deprecated)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_worktree_is_beside_the_main_worktree() {
-        assert_eq!(
-            path(Path::new("/g/app"), "feat/login"),
-            Path::new("/g/app.feat-login")
-        );
-    }
-
-    #[test]
     fn add_makes_a_worktree_with_a_new_branch() {
+        if Command::new("wt").arg("--version").output().is_err() {
+            eprintln!("no wt (worktrunk): skipped");
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let main = tmp.path().join("app");
         std::fs::create_dir(&main).unwrap();
@@ -82,12 +116,25 @@ mod tests {
         let sub = main.join("src");
         std::fs::create_dir(&sub).unwrap();
         let made = add(&sub, "feat").unwrap();
-        assert!(made.ends_with("app.feat"), "{made:?}");
-        assert!(made.join(".git").is_file());
+        assert!(made.join(".git").is_file(), "{made:?}");
         let location = Location::resolve(&made).unwrap();
-        assert_eq!(location.worktree.as_deref(), Some("app.feat"));
-        // The directory exists.
-        assert!(add(&main, "feat").is_err());
+        assert_eq!(location.main, main.canonicalize().unwrap());
+        assert!(location.worktree.is_some());
+        // The worktree exists: the same directory.
+        assert_eq!(add(&main, "feat").unwrap(), made);
+        // A branch that exists gets a worktree.
+        run(&["branch", "old"]);
+        assert!(add(&main, "old").unwrap().join(".git").is_file());
         assert!(add(tmp.path(), "x").is_err());
+
+        // The main worktree is not removed.
+        assert!(remove(&main.canonicalize().unwrap(), false).is_err());
+        // `wt` refuses a worktree with changes that are not committed.
+        std::fs::write(made.join("file"), "x").unwrap();
+        let refused = remove(&made, false).unwrap_err().to_string();
+        assert!(refused.contains("uncommitted"), "{refused}");
+        assert!(made.exists());
+        remove(&made, true).unwrap();
+        assert!(!made.exists());
     }
 }

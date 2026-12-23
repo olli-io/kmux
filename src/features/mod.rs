@@ -3,7 +3,8 @@
 //!
 //! - `daemon` calls the handler of each slice.
 //! - `slot` runs the picker (`agents::popup`) and uses `kitty`.
-//! - `agents` makes a worktree with the git command of `git` (deprecated).
+//! - `agents` makes a worktree with worktrunk, and uses the git command of
+//!   `git` to find its branch.
 //! - `status` finds the agent of a pane with `agents::adopt`, which writes its
 //!   files with `status::make_private_dir` and `status::write_atomic`.
 

@@ -152,9 +152,12 @@ pub fn run(tmux: &RealTmux, config: &Config) -> Result<()> {
                     let _ = tmux.exec(&["select-pane".to_string(), "-t".to_string(), pane]);
                 }
                 let mut closed = false;
-                let done = popup::run_with(tmux, config, true, None, || {
+                let done = popup::run_with(tmux, config, true, None, |tick| {
                     loop {
-                        match rx.recv()? {
+                        let Some(msg) = popup::recv(&rx, tick)? else {
+                            return Ok(Input::Redraw);
+                        };
+                        match msg {
                             Msg::Key(key) => return Ok(Input::Key(key)),
                             Msg::Redraw => return Ok(Input::Redraw),
                             // It comes again. The lost connection before

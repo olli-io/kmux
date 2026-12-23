@@ -114,7 +114,10 @@ commands with [`sidebar.keys`](docs/configuration.md#sidebarkeys).
 ## Picker keys
 
 The picker lists `~`, `~/.config`, the directories in `project_roots` and all
-running agents. Type to filter. You can also type the path of a directory
+running agents. A project shows its directory name. A linked git worktree is
+below its main worktree, with an indent, a guide and its git branch (`| feat`,
+`╰ fix` for the last one).
+Type to filter: the filter reads the path and the branch. You can also type the path of a directory
 (`/path` or `~/path`).
 
 | Key | Function |
@@ -123,17 +126,24 @@ running agents. Type to filter. You can also type the path of a directory
 | `Shift+Enter`, `Ctrl+b` | Start claude without the sandbox |
 | `Tab` | Select the agent kind for the directory. Then `Enter` or `1`-`3` starts it, `Ctrl+b` starts it without the sandbox, and `Backspace` goes back. |
 | `Ctrl+o` | If the directory has no agent, start claude in the background and keep the picker open |
-| `Ctrl+n` | Deprecated. Type a name, then make a git worktree and start claude in it |
+| `Ctrl+n` | Type a name in a small prompt, then make a git worktree with worktrunk and start claude in it |
+| `Ctrl+d` | Delete the linked git worktree of the row with worktrunk (`wt remove`). kmux asks first. The agents in the worktree stop. |
 | `Ctrl+x` | Stop the agent. kmux does not ask first. |
 | `Down` / `Up`, `Ctrl+j` / `Ctrl+k` | Move the cursor |
 | `Esc` | Close the picker |
 
 - The picker starts an agent with its `sandbox_command` if the config has one.
-- `Ctrl+n` makes the worktree beside the main worktree: the name `feat` in
-  `~/git/app` gives `~/git/app.feat` on the branch `feat`. The branch is new if
-  it does not exist. This function is deprecated. Use
-  [worktrunk](https://worktrunk.dev) to make, merge and remove worktrees
-  (`wt switch --create feat`), then start the agent in the worktree directory.
+- `Ctrl+n` needs [worktrunk](https://worktrunk.dev). It runs
+  `wt switch --create <name>` in the project of the row: the name `feat` in
+  `~/git/app` gives `~/git/app.feat` on the branch `feat`, unless your
+  worktrunk config has a different `worktree-path`. If the branch exists, its
+  worktree is made or used. The project hooks run with no approval prompt
+  (`--yes`). `Backspace` in an empty prompt goes back to the list.
+- `Ctrl+d` also needs worktrunk. `wt remove` deletes the worktree, and the
+  branch if it adds no changes to the default branch. If the worktree has
+  changes that are not committed, kmux shows the message of `wt` and asks
+  again: `y` then deletes the worktree with `--force`, and the changes are
+  lost.
 - While no agent runs, the picker stays in the slot and `Esc` only clears the
   filter.
 
