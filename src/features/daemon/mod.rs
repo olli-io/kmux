@@ -90,6 +90,21 @@ enum Flow {
     Stop,
 }
 
+/// Send a message to a client. Returns false if the client is gone (usual for
+/// `_notify`) or does not read.
+fn send(mut stream: &UnixStream, response: &Response) -> bool {
+    let sent = proto::encode(response)
+        .ok()
+        .and_then(|payload| write_frame(&mut stream, &payload).ok())
+        .is_some();
+    if !sent {
+        // The reader thread then sends `Msg::Closed`, which removes the entry
+        // and puts the slot pane back after `kmux slot`.
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+    sent
+}
+
 impl Daemon {
     fn want(&self, show: Show) -> slot::Want {
         slot::Want {
@@ -116,12 +131,7 @@ impl Daemon {
             let response = Response::Attach {
                 session: session.to_string(),
             };
-            slot_stream.is_some_and(|mut stream| {
-                proto::encode(&response)
-                    .ok()
-                    .and_then(|payload| write_frame(&mut stream, &payload).ok())
-                    .is_some()
-            })
+            slot_stream.is_some_and(|stream| send(stream, &response))
         };
         // The adoption goes into the invocation of the pass: an idle daemon
         // must start no more than its one observation.
@@ -232,14 +242,7 @@ impl Daemon {
         let Some(client) = self.clients.get_mut(&id) else {
             return;
         };
-        let sent = proto::encode(response)
-            .ok()
-            .and_then(|payload| write_frame(&mut client.stream, &payload).ok());
-        if sent.is_none() {
-            // The client is gone (usual for `_notify`) or does not read. The
-            // reader thread then sends `Msg::Closed`, which removes the entry
-            // and puts the slot pane back after `kmux slot`.
-            let _ = client.stream.shutdown(Shutdown::Both);
+        if !send(&client.stream, response) {
             client.subscribed = false;
         }
     }
