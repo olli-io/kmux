@@ -5,8 +5,9 @@
 //!   -> snapshot -> merge status files -> plan -> apply -> publish if changed
 //! ```
 //!
-//! It keeps no private state: everything comes from tmux options and status
-//! files. The maps here are caches of them.
+//! The state comes from tmux options and status files, and the maps here are
+//! caches of them. Only the clients and the picker are private state: a new
+//! daemon starts without them.
 
 pub mod hooks;
 pub mod server;
@@ -23,6 +24,7 @@ use server::Msg;
 use slot::Show;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -75,8 +77,9 @@ struct Daemon {
     git_tx: Sender<Vec<PathBuf>>,
     /// The directories that the git worker has.
     git_dirs: Vec<PathBuf>,
-    /// Not in tmux: a new daemon starts with no picker.
     picker: Option<Picker>,
+    /// A pass was done. The main loop resets it before a request.
+    passed: bool,
 }
 
 enum Flow {
@@ -95,7 +98,6 @@ impl Daemon {
         }
     }
 
-    /// The connection and the terminal of `kmux slot`.
     fn slot_term(&self) -> Option<(&UnixStream, &SlotTerm)> {
         self.clients
             .values()
@@ -172,6 +174,7 @@ impl Daemon {
             self.publish();
         }
         self.watch_git(false);
+        self.passed = true;
         Ok(snap)
     }
 
@@ -220,8 +223,11 @@ impl Daemon {
             .ok()
             .and_then(|payload| write_frame(&mut client.stream, &payload).ok());
         if sent.is_none() {
-            // The client is gone (usual for `_notify`) or does not read.
-            self.clients.remove(&id);
+            // The client is gone (usual for `_notify`) or does not read. The
+            // reader thread then sends `Msg::Closed`, which removes the entry
+            // and puts the slot pane back after `kmux slot`.
+            let _ = client.stream.shutdown(Shutdown::Both);
+            client.subscribed = false;
         }
     }
 
@@ -413,8 +419,7 @@ impl Daemon {
                 self.write(id, &response);
                 return Ok(Flow::Continue);
             }
-            // The main loop handles `notify`: it only marks a pass as pending.
-            Request::Notify => Ok(()),
+            Request::Notify => unreachable!("the main loop handles `notify`"),
             Request::Shutdown => {
                 self.reply(id, Ok(()));
                 return Ok(Flow::Stop);
@@ -531,8 +536,6 @@ impl Daemon {
                     );
                 }
                 Ok(Msg::Status) => {
-                    // An agent that changes its status changed files, usually.
-                    self.watch_git(true);
                     rescan = true;
                     pending.get_or_insert(now);
                 }
@@ -543,25 +546,32 @@ impl Daemon {
                 Ok(Msg::Request(id, request)) => {
                     if std::mem::take(&mut rescan) {
                         self.inbox.rescan();
+                        self.watch_git(true);
                     }
-                    // A request does a pass now: it includes the pending events.
-                    let pass = !matches!(request, Request::Subscribe);
+                    self.passed = false;
                     if let Flow::Stop = self.request(id, request)? {
                         return Ok(());
                     }
-                    if pass {
+                    if self.passed {
+                        // The pass of the request included the pending events.
                         pending = None;
                         next_timer = Instant::now() + self.timer();
                     } else {
-                        // A new subscriber makes the timer faster.
+                        // The pending events stay. A new subscriber makes the
+                        // timer faster.
                         next_timer = next_timer.min(Instant::now() + self.timer());
                     }
                 }
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
-                    if pending.take().is_none() || std::mem::take(&mut rescan) {
+                    let changed = std::mem::take(&mut rescan);
+                    if pending.take().is_none() || changed {
                         // The timer also reads the status files again.
                         self.inbox.rescan();
+                    }
+                    if changed {
+                        // An agent that changes its status changed files, usually.
+                        self.watch_git(true);
                     }
                     self.observe()?;
                     if self.idle_since.is_some_and(|t| t.elapsed() >= IDLE_STOP) {
@@ -658,6 +668,7 @@ pub fn run(tmux: RealTmux) -> Result<()> {
         git_tx,
         git_dirs: Vec::new(),
         picker: None,
+        passed: false,
     };
     tracing::info!(pid = std::process::id(), "daemon started");
     let result = daemon.main_loop(&rx);

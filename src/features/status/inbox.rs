@@ -3,7 +3,7 @@
 use super::{StatusFile, make_private_dir, parse_state};
 use crate::domain::{AgentId, Status};
 use anyhow::Result;
-use notify::{RecursiveMode, Watcher};
+use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -23,6 +23,8 @@ pub struct Entry {
 pub struct Inbox {
     dir: PathBuf,
     entries: HashMap<AgentId, Entry>,
+    /// The rejected files of the last scan: each is logged one time.
+    rejected: HashSet<PathBuf>,
 }
 
 /// Read one status file. The content is data only. A file that does not
@@ -63,21 +65,24 @@ impl Inbox {
         Inbox {
             dir,
             entries: HashMap::new(),
+            rejected: HashSet::new(),
         }
     }
 
-    /// Read each file of the directory again.
     pub fn rescan(&mut self) {
-        self.entries = status_files(&self.dir)
-            .iter()
-            .filter_map(|path| {
-                let entry = read_file(path);
-                if entry.is_none() {
+        let mut rejected = HashSet::new();
+        self.entries.clear();
+        for path in status_files(&self.dir) {
+            if let Some((id, entry)) = read_file(&path) {
+                self.entries.insert(id, entry);
+            } else {
+                if !self.rejected.contains(&path) {
                     tracing::warn!("rejected status file {}", path.display());
                 }
-                entry
-            })
-            .collect();
+                rejected.insert(path);
+            }
+        }
+        self.rejected = rejected;
     }
 
     pub fn get(&self, id: &AgentId) -> Option<&Entry> {
@@ -109,14 +114,14 @@ impl Inbox {
 
 /// Watch the status directory. `on_change` runs on a thread of the watcher.
 /// Keep the returned watcher: the watch stops when it is dropped.
-pub fn watch(
-    dir: &Path,
-    on_change: impl Fn() + Send + 'static,
-) -> Result<notify::RecommendedWatcher> {
+pub fn watch(dir: &Path, on_change: impl Fn() + Send + 'static) -> Result<RecommendedWatcher> {
     make_private_dir(dir)?;
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        // A temporary file is not a change. Its rename to `*.json` is.
+    let handler = move |event: notify::Result<notify::Event>| {
         let relevant = match &event {
+            // The daemon reads the files on each change: if a read were a
+            // change, the daemon would never be idle.
+            Ok(event) if matches!(event.kind, EventKind::Access(_)) => false,
+            // A temporary file is not a change. Its rename to `*.json` is.
             Ok(event) => event
                 .paths
                 .iter()
@@ -126,7 +131,9 @@ pub fn watch(
         if relevant {
             on_change();
         }
-    })?;
+    };
+    let config = Config::default().with_event_kinds(EventKindMask::CORE);
+    let mut watcher = RecommendedWatcher::new(handler, config)?;
     watcher.watch(dir, RecursiveMode::NonRecursive)?;
     Ok(watcher)
 }
@@ -153,7 +160,6 @@ mod tests {
             r#"{"agent":"claude:/c","status":"done","ts":1}"#,
         )
         .unwrap();
-        // An unknown status.
         std::fs::write(
             tmp.path()
                 .join(format!("{}.json", id("claude:/d").file_stem())),
@@ -176,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_keeps_a_new_file_and_live_agents() {
+    fn prune_deletes_only_the_old_file_of_a_gone_agent() {
         let tmp = tempfile::tempdir().unwrap();
         let a = id("claude:/a");
         write_status(tmp.path(), &a, "done", 7).unwrap();
@@ -187,10 +193,18 @@ mod tests {
             inbox.get(&a).is_some(),
             "a new file stays for the grace time"
         );
+
+        let path = tmp.path().join(format!("{}.json", a.file_stem()));
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - GRACE * 2).unwrap();
+        inbox.prune(&HashSet::from([a.clone()]));
+        assert!(inbox.get(&a).is_some() && path.exists(), "a live agent");
+        inbox.prune(&HashSet::new());
+        assert!(inbox.get(&a).is_none() && !path.exists(), "a gone agent");
     }
 
     #[test]
-    fn watcher_reports_a_new_status_file() {
+    fn watcher_reports_a_new_status_file_but_not_a_read() {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let _watcher = watch(tmp.path(), move || {
@@ -199,5 +213,8 @@ mod tests {
         .unwrap();
         write_status(tmp.path(), &id("claude:/a"), "working", 1).unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+        while rx.recv_timeout(Duration::from_millis(200)).is_ok() {}
+        Inbox::new(tmp.path().to_path_buf()).rescan();
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
     }
 }

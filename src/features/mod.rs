@@ -1,6 +1,10 @@
 //! Vertical slices. A slice uses `domain`, `config`, `tmux` and `proto`, and
-//! not a different slice. The exception is `daemon`, which calls the handler
-//! of each slice.
+//! not a different slice. The exceptions:
+//!
+//! - `daemon` calls the handler of each slice.
+//! - `slot` runs the picker (`agents::popup`) and uses `kitty`.
+//! - `status` finds the agent of a pane with `agents::adopt`, which makes its
+//!   directory with `status::make_private_dir`.
 
 pub mod agents;
 pub mod attach;

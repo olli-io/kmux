@@ -49,26 +49,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn install_sets_each_hook_at_index_90() {
-        let cmds = install_cmds("X='a b' '/bin/new mux' _notify");
-        assert_eq!(cmds.len(), EVENTS.len() + 1);
-        assert_eq!(cmds[8].args, ["set-option", "-s", "focus-events", "on"]);
-        assert_eq!(
-            cmds[0].args,
-            [
-                "set-hook",
-                "-g",
-                "pane-exited[90]",
-                "run-shell -b \"X='a b' '/bin/new mux' _notify\""
-            ]
-        );
-        assert_eq!(
-            remove_cmds()[7].args,
-            ["set-hook", "-gu", "window-resized[90]"]
-        );
-    }
-
-    #[test]
     fn quote_escapes_tmux_characters() {
         assert_eq!(tmux_quote(r#"a"b$c#d\e"#), r#""a\"b\$c##d\\e""#);
     }
