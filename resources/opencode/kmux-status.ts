@@ -78,7 +78,7 @@ export const KmuxStatusPlugin: Plugin = async ({ $ }) => {
   return {
     event: async ({ event }) => {
       if (event.type === 'message.updated' && event.properties.info.role === 'user') {
-        acceptBusyBySession.set(event.properties.sessionID, true);
+        acceptBusyBySession.set(event.properties.info.sessionID, true);
       }
 
       switch (event.type) {
@@ -96,6 +96,7 @@ export const KmuxStatusPlugin: Plugin = async ({ $ }) => {
           break;
         case 'permission.replied':
         case 'question.replied':
+        case 'question.rejected':
           await setStatus(event.properties.sessionID, 'working');
           break;
         case 'session.idle':
