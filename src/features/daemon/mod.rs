@@ -161,7 +161,8 @@ impl Daemon {
 
         let pane_map = agents::adopt::pane_map(&snap);
         if self.pane_map.as_ref() != Some(&pane_map) {
-            if let Err(e) = agents::adopt::write_pane_map(&self.config.status_dir(), &pane_map) {
+            let status_dir = self.config.status_dir(self.tmux.socket());
+            if let Err(e) = agents::adopt::write_pane_map(&status_dir, &pane_map) {
                 tracing::warn!("cannot write the pane files: {e}");
             }
             self.pane_map = Some(pane_map);
@@ -632,7 +633,7 @@ pub fn run(tmux: RealTmux) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     server::serve(listener, tx.clone());
 
-    let status_dir = config.status_dir();
+    let status_dir = config.status_dir(tmux.socket());
     let status_tx = tx.clone();
     let _watcher = status::inbox::watch(&status_dir, move || {
         let _ = status_tx.send(Msg::Status);

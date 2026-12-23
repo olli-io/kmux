@@ -204,6 +204,39 @@ mod tests {
     }
 
     #[test]
+    fn a_server_does_not_touch_the_files_of_a_different_server() {
+        use crate::features::agents::adopt::{PaneMap, agent_of_pane, write_pane_map};
+        let tmp = tempfile::tempdir().unwrap();
+        let config =
+            crate::config::Config::parse(&format!("status_dir: {}\n", tmp.path().display()))
+                .unwrap();
+        let [a, b] = ["/tmp/a", "/tmp/b"].map(|socket| config.status_dir(Path::new(socket)));
+        assert_ne!(a, b);
+        // The two servers have an agent in a pane `%5`.
+        let agent = id("claude:/x");
+        let file = |dir: &Path| dir.join(format!("{}.json", agent.file_stem()));
+        for dir in [&a, &b] {
+            write_status(dir, &agent, "done", 7).unwrap();
+            let status = std::fs::File::options()
+                .write(true)
+                .open(file(dir))
+                .unwrap();
+            status.set_modified(SystemTime::now() - GRACE * 2).unwrap();
+            write_pane_map(dir, &PaneMap::from([("5".into(), agent.to_string())])).unwrap();
+        }
+
+        // The agent of server A stops.
+        let mut inbox = Inbox::new(a.clone());
+        inbox.rescan();
+        inbox.prune(&HashSet::new());
+        write_pane_map(&a, &PaneMap::new()).unwrap();
+        assert!(!file(&a).exists());
+        assert!(agent_of_pane(&a, "%5").is_none());
+        assert!(file(&b).exists());
+        assert_eq!(agent_of_pane(&b, "%5"), Some(agent.clone()));
+    }
+
+    #[test]
     fn watcher_reports_a_new_status_file_but_not_a_read() {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();

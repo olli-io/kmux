@@ -57,7 +57,7 @@ fn the_agent_gets_its_environment() {
     env.wait("the environment file", || dir.join("agent-env").exists());
     let vars = std::fs::read_to_string(dir.join("agent-env")).unwrap();
     assert!(vars.contains(&format!("KMUX_AGENT={id}")), "{vars}");
-    assert!(vars.contains(&format!("KMUX_STATUS_DIR={}", env.path("status").display())));
+    assert!(vars.contains(&format!("KMUX_STATUS_DIR={}", env.status_dir().display())));
 }
 
 #[test]

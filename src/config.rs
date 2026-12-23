@@ -4,7 +4,7 @@ use crate::domain::Kind;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -193,8 +193,10 @@ impl Config {
         Ok(config)
     }
 
-    pub fn status_dir(&self) -> PathBuf {
-        expand(&self.status_dir)
+    /// The status directory of one tmux server. A daemon deletes the files of
+    /// the agents that are not on its server, thus servers must not share it.
+    pub fn status_dir(&self, tmux_socket: &Path) -> PathBuf {
+        expand(&self.status_dir).join(crate::proto::instance(tmux_socket))
     }
 
     pub fn project_roots(&self) -> Vec<PathBuf> {
@@ -273,9 +275,10 @@ mod tests {
         assert!(Config::parse("sidebar:\n  keys:\n    gg: lazygit\n").is_err());
         assert!(
             Config::default()
-                .status_dir()
-                .to_string_lossy()
-                .ends_with(&format!("kmux-{}/status", nix::unistd::getuid()))
+                .status_dir(Path::new("/s"))
+                .parent()
+                .unwrap()
+                .ends_with(format!("kmux-{}/status", nix::unistd::getuid()))
         );
     }
 

@@ -394,6 +394,13 @@ impl Env {
             .find(|p| p.extension().is_some_and(|e| e == "sock"))
     }
 
+    /// The status directory of this tmux server. Its name is the instance
+    /// name in the socket path of the daemon, thus the daemon must run.
+    pub fn status_dir(&self) -> PathBuf {
+        let socket = self.daemon_socket().expect("a daemon socket");
+        self.path("status").join(socket.file_stem().unwrap())
+    }
+
     /// A raw connection to the daemon. The test does the framing itself.
     pub fn connect(&self) -> Wire {
         let path = self.daemon_socket().expect("a daemon socket");
@@ -482,7 +489,7 @@ pub fn report(env: &Env, agent: &str, state: &str) {
         .kmux_cmd()
         .args(["status", state])
         .env("KMUX_AGENT", agent)
-        .env("KMUX_STATUS_DIR", env.path("status"))
+        .env("KMUX_STATUS_DIR", env.status_dir())
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");

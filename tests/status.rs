@@ -176,7 +176,7 @@ fn a_status_file_from_the_agent_process_arrives() {
     // The status directory has one status file. It also has `panes/` (the
     // agent id of each pane).
     let files = || {
-        std::fs::read_dir(env.path("status"))
+        std::fs::read_dir(env.status_dir())
             .unwrap()
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|x| x == "json"))

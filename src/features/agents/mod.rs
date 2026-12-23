@@ -29,6 +29,7 @@ fn snapshot_or_empty(tmux: &dyn Tmux) -> Result<Snapshot> {
 pub fn new_session_cmd(
     snap: &Snapshot,
     config: &Config,
+    tmux_socket: &Path,
     kind: Kind,
     location: &Location,
     sandbox: bool,
@@ -69,7 +70,10 @@ pub fn new_session_cmd(
             "-e".into(),
             format!("{AGENT_ENV}={id}"),
             "-e".into(),
-            format!("{STATUS_DIR_ENV}={}", config.status_dir().display()),
+            format!(
+                "{STATUS_DIR_ENV}={}",
+                config.status_dir(tmux_socket).display()
+            ),
         ],
         command,
         tags,
@@ -98,7 +102,7 @@ pub fn start(
         snap = snapshot_or_empty(tmux)?;
     }
     if snap.agent(&id).is_none() {
-        let cmd = new_session_cmd(&snap, config, kind, &location, sandbox);
+        let cmd = new_session_cmd(&snap, config, tmux.socket(), kind, &location, sandbox);
         // A command that is not installed stops at once: its pane is gone
         // before or after the options are set.
         let gone = match apply(tmux, &[cmd]) {
@@ -217,20 +221,29 @@ mod tests {
     use super::*;
     use crate::tmux::snapshot::fixture;
 
+    const SOCKET: &str = "/tmp/tmux-1/default";
+
     #[test]
     fn new_session_has_name_environment_and_options() {
         let tmp = tempfile::tempdir().unwrap();
         let location = Location::resolve(tmp.path()).unwrap();
         let config = Config::default();
-        let cmd = new_session_cmd(&Snapshot::default(), &config, Kind::Pi, &location, false);
+        let cmd = new_session_cmd(
+            &Snapshot::default(),
+            &config,
+            Path::new(SOCKET),
+            Kind::Pi,
+            &location,
+            false,
+        );
         let dir = location.dir.display().to_string();
         assert_eq!(cmd.args[..3], ["new-session", "-d", "-s"]);
         assert!(cmd.args[3].starts_with("[PI]"));
         assert!(cmd.args.contains(&format!("KMUX_AGENT=pi:{dir}")));
+        let status_dir = config.status_dir(Path::new(SOCKET));
         assert!(
             cmd.args
-                .iter()
-                .any(|a| a.starts_with("KMUX_STATUS_DIR=/tmp/kmux-"))
+                .contains(&format!("KMUX_STATUS_DIR={}", status_dir.display()))
         );
         assert_eq!(cmd.args.last().unwrap(), "pi");
         assert_eq!(
@@ -251,7 +264,14 @@ mod tests {
         std::fs::create_dir(&sharp).unwrap();
         let location = Location::resolve(&sharp).unwrap();
         let config = Config::default();
-        let cmd = new_session_cmd(&Snapshot::default(), &config, Kind::Pi, &location, false);
+        let cmd = new_session_cmd(
+            &Snapshot::default(),
+            &config,
+            Path::new(SOCKET),
+            Kind::Pi,
+            &location,
+            false,
+        );
         let dir = location.dir.display().to_string();
         assert!(cmd.args[3].contains("C##Samples"), "{}", cmd.args[3]);
         assert_eq!(cmd.args[4..6], ["-c".to_string(), dir.replace('#', "##")]);
@@ -266,7 +286,14 @@ mod tests {
         let config =
             Config::parse("agents:\n  pi:\n    command: pi\n    sandbox_command: srt-pi\n")
                 .unwrap();
-        let cmd = new_session_cmd(&Snapshot::default(), &config, Kind::Pi, &location, true);
+        let cmd = new_session_cmd(
+            &Snapshot::default(),
+            &config,
+            Path::new(SOCKET),
+            Kind::Pi,
+            &location,
+            true,
+        );
         assert!(cmd.args[3].starts_with("[PI][*]"), "{}", cmd.args[3]);
         assert_eq!(cmd.args.last().unwrap(), "srt-pi");
         assert_eq!(
@@ -285,7 +312,14 @@ mod tests {
             panes: vec![old.clone()],
             ..Default::default()
         };
-        let cmd = new_session_cmd(&snap, &Config::default(), Kind::Pi, &location, false);
+        let cmd = new_session_cmd(
+            &snap,
+            &Config::default(),
+            Path::new(SOCKET),
+            Kind::Pi,
+            &location,
+            false,
+        );
         assert_eq!(cmd.args[3], format!("{} (2)", old.session_name));
     }
 }

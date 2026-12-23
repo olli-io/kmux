@@ -58,14 +58,15 @@ pub fn command(state: &str) -> Result<()> {
 
 /// An agent that kmux did not start (`~/.local/bin/agents`) has no kmux
 /// environment. The daemon keeps a file that gives the agent id of its tmux
-/// pane (`agents::adopt`). Without that file this does nothing.
+/// pane (`agents::adopt`). `$TMUX` gives the tmux server; tmux does not run.
+/// Without that file this does nothing.
 fn adopted_command(state: &str) -> Result<()> {
     let Some(pane) = std::env::var_os("TMUX_PANE") else {
         return Ok(());
     };
     let dir = crate::config::Config::load()
         .unwrap_or_default()
-        .status_dir();
+        .status_dir(&crate::tmux::socket_from_env());
     let Some(id) = crate::features::agents::adopt::agent_of_pane(&dir, &pane.to_string_lossy())
     else {
         return Ok(());

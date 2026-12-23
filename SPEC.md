@@ -216,9 +216,11 @@ it in each pass, in the invocation of the pass:
   `kmux show --ui --focus <id>` and gives the focus to the terminal of the
   UI session. It opens that terminal (`kmux`) if there is none.
 
-Status: the hook of an adopted agent has only `TMUX_PANE`. The daemon keeps
+Status: the hook of an adopted agent has only `TMUX` and `TMUX_PANE`. The daemon keeps
 `<status dir>/panes/<pane number>` with the agent id for each agent pane.
-`kmux status` without `KMUX_AGENT` reads that file and writes the usual
+`<status dir>` is the directory of the tmux server (section 7.2).
+`kmux status` without `KMUX_AGENT` finds that directory from the socket path in
+`$TMUX` (it does not use the socket), reads that file and writes the usual
 status file. Without the file it does nothing.
 
 ### 5.2 Launch
@@ -404,8 +406,12 @@ does not use the daemon socket or tmux. It writes a file:
   and exits with 0.
 - It writes `<dir>/<sha256 of the id>.json` with a temporary file and a rename:
   `{"agent": "...", "status": "working", "ts": 1766400000}`.
-- Default directory: `/tmp/kmux-<uid>/status`, mode `0700`. The config can
-  change it. The sandbox must permit writes to it.
+- Each tmux server has its own directory: `<status_dir>/<instance>`, mode
+  `0700`. `<instance>` is the instance id of the daemon (section 6.1). Thus a
+  daemon does not delete the files of the agents of a different server.
+  `KMUX_STATUS_DIR` is this directory.
+- The default `status_dir` is `/tmp/kmux-<uid>/status`. The config can change
+  it. The sandbox must permit writes to it.
 
 The daemon watches the directory (`notify` crate), reads a changed file, and
 rejects a file that does not parse. It deletes the file of an agent that is
@@ -608,7 +614,7 @@ sidebar:
                        #   g: lazygit-in-a-window "$PWD"
                        # or with a label for the list of the keys:
                        #   g: {command: 'lazygit-in-a-window "$PWD"', label: git}
-status_dir: /tmp/kmux-$UID/status
+status_dir: /tmp/kmux-$UID/status   # one subdirectory for each tmux server
 project_roots:         # for the picker
   - ~/git
 sandbox_name: srt      # the name on the tile of a sandboxed agent
