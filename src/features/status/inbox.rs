@@ -183,7 +183,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_keeps_a_new_file_and_live_agents() {
+    fn prune_deletes_only_the_old_file_of_a_gone_agent() {
         let tmp = tempfile::tempdir().unwrap();
         let a = id("claude:/a");
         write_status(tmp.path(), &a, "done", 7).unwrap();
@@ -194,6 +194,14 @@ mod tests {
             inbox.get(&a).is_some(),
             "a new file stays for the grace time"
         );
+
+        let path = tmp.path().join(format!("{}.json", a.file_stem()));
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - GRACE * 2).unwrap();
+        inbox.prune(&HashSet::from([a.clone()]));
+        assert!(inbox.get(&a).is_some() && path.exists(), "a live agent");
+        inbox.prune(&HashSet::new());
+        assert!(inbox.get(&a).is_none() && !path.exists(), "a gone agent");
     }
 
     #[test]
