@@ -80,8 +80,8 @@ rc=${PIPESTATUS[0]}
 trap - INT
 
 total=$(wc -l < "$log")
-# Drop ANSI escapes and keep only the last redraw of \r progress lines.
-tail_text=$(sed -e 's/\x1b\[[0-9;?]*[[:alpha:]]//g' -e 's/.*\r//' "$log" | tail -n "$lines")
+# Drop ANSI escapes and the \r of CRLF line ends. Keep only the last redraw of \r progress lines.
+tail_text=$(sed -e 's/\x1b\[[0-9;?]*[[:alpha:]]//g' -e 's/\r$//' -e 's/.*\r//' "$log" | tail -n "$lines")
 
 if [ "$total" -gt "$lines" ]; then
   head_text="output: last $lines of $total lines. Full log: $log"
