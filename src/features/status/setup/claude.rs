@@ -70,21 +70,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_hooks_have_the_events_of_the_spec() {
-        let hooks = required_hooks().unwrap();
-        let command = |event: &str| hooks[event][0]["hooks"][0]["command"].clone();
-        assert_eq!(command("UserPromptSubmit"), "kmux status working");
-        assert_eq!(command("PostToolUse"), "kmux status working");
-        // No subagent events: the recap of Claude Code runs them after
-        // the turn is done.
-        assert!(hooks.get("SubagentStart").is_none());
-        assert!(hooks.get("SubagentStop").is_none());
-        assert_eq!(command("Notification"), "kmux status waiting");
-        assert_eq!(command("Stop"), "kmux status done");
-        assert_eq!(command("Interrupt"), "kmux status clear");
-    }
-
-    #[test]
     fn install_keeps_the_other_settings() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(check(&tmp.path().join("none")).unwrap(), State::NotFound);

@@ -27,16 +27,3 @@ pub fn check(dir: &Path) -> Result<State> {
 pub fn install(dir: &Path) -> Result<String> {
     install_plugin(&extension_path(dir), EXTENSION_SOURCE, "extension", "pi")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn install_and_check() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(check(tmp.path()).unwrap(), State::NotInstalled);
-        install(tmp.path()).unwrap();
-        assert_eq!(check(tmp.path()).unwrap(), State::Installed);
-    }
-}

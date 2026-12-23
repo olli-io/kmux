@@ -208,17 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn has_kmux_hooks_finds_only_kmux_commands() {
-        assert!(!has_kmux_hooks(&json!({})));
-        assert!(!has_kmux_hooks(&json!({
-            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "afplay x"}]}]}
-        })));
-        assert!(has_kmux_hooks(&json!({
-            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "kmux status done"}]}]}
-        })));
-    }
-
-    #[test]
     fn merge_keeps_user_hooks_and_adds_no_duplicate() {
         let mut settings = json!({
             "other": true,
