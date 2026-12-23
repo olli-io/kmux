@@ -8,28 +8,35 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The time between two collections while directories are watched.
 const INTERVAL: Duration = Duration::from_secs(5);
-/// A cache entry is not used after this time.
+/// A base branch is found again after this time.
 const MAX_AGE: Duration = Duration::from_secs(30);
 
 /// The status of each directory that is a git worktree.
 pub type Statuses = HashMap<PathBuf, GitStatus>;
 
-/// Run git. It does not take `index.lock`: the git commands of the user
-/// must not wait for this monitor.
-fn git(dir: &Path, args: &[&str]) -> Option<Output> {
-    Command::new("git")
-        .arg("-C")
+/// A git command in `dir`. The variables of a git hook do not change the
+/// repository.
+pub(crate) fn command(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(dir)
-        .arg("--no-optional-locks")
-        .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    cmd
+}
+
+/// Run git. It does not take `index.lock`: the git commands of the user
+/// must not wait for this monitor.
+fn git(dir: &Path, args: &[&str]) -> Option<Output> {
+    command(dir)
+        .arg("--no-optional-locks")
+        .args(args)
         .stderr(Stdio::null())
         .output()
         .ok()
@@ -71,7 +78,6 @@ fn count_lines(path: &Path) -> std::io::Result<usize> {
 }
 
 fn parse_numstat(output: &[u8]) -> (usize, usize) {
-    // Only the first two tab fields are used.
     output.split(|b| *b == b'\n').fold((0, 0), |(a, r), line| {
         let mut fields = line.split(|b| *b == b'\t');
         let mut number = || {
@@ -96,21 +102,41 @@ fn numstat(dir: &Path, revision: &str) -> Option<(usize, usize)> {
     capture(dir, &args).map(|bytes| parse_numstat(&bytes))
 }
 
-/// Lines of the working tree against `HEAD`, with the untracked files.
-fn uncommitted_stats(dir: &Path) -> (usize, usize) {
-    use std::os::unix::ffi::OsStrExt;
-    let (mut added, removed) = numstat(dir, "HEAD").unwrap_or_default();
-    if let Some(output) = capture(dir, &["ls-files", "--others", "--exclude-standard", "-z"]) {
-        for name in output.split(|b| *b == 0).filter(|name| !name.is_empty()) {
-            let path = dir.join(std::ffi::OsStr::from_bytes(name));
-            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-                added += 1;
-            } else if let Ok(lines) = count_lines(&path) {
-                added += lines;
-            }
+/// The line counts of the untracked files, with the time of the last change
+/// and the size that each file had.
+type LineCounts = HashMap<PathBuf, (SystemTime, u64, usize)>;
+
+/// The lines of the untracked files. A file that did not change is not read
+/// again. `counts` then has these files only.
+fn untracked_lines(dir: &Path, untracked: &[PathBuf], counts: &mut LineCounts) -> usize {
+    let mut old = std::mem::take(counts);
+    let mut total = 0;
+    for name in untracked {
+        let path = dir.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            total += 1;
+            continue;
         }
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let known = old
+            .remove(name)
+            .filter(|(time, size, _)| (*time, *size) == (modified, meta.len()));
+        let lines = match known {
+            Some((.., lines)) => lines,
+            None => match count_lines(&path) {
+                Ok(lines) => lines,
+                Err(_) => continue,
+            },
+        };
+        total += lines;
+        counts.insert(name.clone(), (modified, meta.len(), lines));
     }
-    (added, removed)
+    total
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -120,10 +146,13 @@ struct Observation {
     behind: usize,
     dirty: bool,
     upstream: bool,
+    /// Relative to the worktree root.
+    untracked: Vec<PathBuf>,
 }
 
 /// Parse `git status --porcelain=v2 --branch -z`. Incomplete output gives `None`.
 fn observe_status(bytes: &[u8]) -> Option<Observation> {
+    use std::os::unix::ffi::OsStrExt;
     let mut observation = Observation::default();
     let mut records = bytes.strip_suffix(&[0])?.split(|b| *b == 0);
     let mut oid = false;
@@ -151,7 +180,13 @@ fn observe_status(bytes: &[u8]) -> Option<Observation> {
             continue;
         }
         match record.first() {
-            Some(b'1' | b'u' | b'?') => {}
+            Some(b'1' | b'u') => {}
+            Some(b'?') => {
+                let name = record.strip_prefix(b"? ")?;
+                observation
+                    .untracked
+                    .push(std::ffi::OsStr::from_bytes(name).into());
+            }
             // A rename has the old name in the next record.
             Some(b'2') => {
                 records.next().filter(|name| !name.is_empty())?;
@@ -168,14 +203,20 @@ fn is_oid(s: &str) -> bool {
 }
 
 /// The default branch: the `HEAD` of `origin`, or `main`, or `master`.
+/// `origin/<name>` if there is no local branch (`git clone -b feat`).
 fn default_branch(dir: &Path) -> String {
+    let exists = |name: &str| capture(dir, &["rev-parse", "--verify", "--quiet", name]).is_some();
     if let Some(output) = capture(dir, &["symbolic-ref", "refs/remotes/origin/HEAD"])
         && let Ok(name) = std::str::from_utf8(&output)
         && let Some(branch) = name.trim().strip_prefix("refs/remotes/origin/")
     {
+        if !exists(&format!("refs/heads/{branch}"))
+            && exists(&format!("refs/remotes/origin/{branch}"))
+        {
+            return format!("origin/{branch}");
+        }
         return branch.to_owned();
     }
-    let exists = |name: &str| capture(dir, &["rev-parse", "--verify", "--quiet", name]).is_some();
     if !exists("main") && exists("master") {
         return "master".to_owned();
     }
@@ -235,11 +276,14 @@ fn predict_conflict(dir: &Path, base: &str, head: &str) -> Option<bool> {
     }
 }
 
-/// The results that change only when a commit changes.
-struct Entry {
+struct Base {
     branch: String,
     base_branch: String,
     found: Instant,
+}
+
+/// The results that change only when a commit changes.
+struct Entry {
     head: String,
     base: String,
     committed: Option<(usize, usize)>,
@@ -248,7 +292,36 @@ struct Entry {
 
 #[derive(Default)]
 pub struct Cache {
+    bases: HashMap<PathBuf, Base>,
     entries: HashMap<PathBuf, Entry>,
+    lines: HashMap<PathBuf, LineCounts>,
+}
+
+impl Cache {
+    fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
+        self.bases.retain(|dir, _| keep(dir));
+        self.entries.retain(|dir, _| keep(dir));
+        self.lines.retain(|dir, _| keep(dir));
+    }
+
+    fn base_branch(&mut self, dir: &Path, branch: &str) -> String {
+        if let Some(base) = self.bases.get(dir)
+            && base.branch == branch
+            && base.found.elapsed() < MAX_AGE
+        {
+            return base.base_branch.clone();
+        }
+        let base_branch = discover_base(dir, branch);
+        self.bases.insert(
+            dir.to_path_buf(),
+            Base {
+                branch: branch.to_owned(),
+                base_branch: base_branch.clone(),
+                found: Instant::now(),
+            },
+        );
+        base_branch
+    }
 }
 
 /// The status of one worktree root. `None`: not a git worktree, or git failed.
@@ -268,7 +341,7 @@ pub fn status(dir: &Path, cache: &mut Cache) -> Option<GitStatus> {
         })
         .flatten();
     let Some(observation) = observation else {
-        cache.entries.remove(dir);
+        cache.retain(|other| other != dir);
         return None;
     };
     let mut status = GitStatus {
@@ -281,18 +354,18 @@ pub fn status(dir: &Path, cache: &mut Cache) -> Option<GitStatus> {
         ..Default::default()
     };
     if observation.dirty {
-        (status.uncommitted_added, status.uncommitted_removed) = uncommitted_stats(dir);
+        let (added, removed) = numstat(dir, "HEAD").unwrap_or_default();
+        let counts = cache.lines.entry(dir.to_path_buf()).or_default();
+        status.uncommitted_added = added + untracked_lines(dir, &observation.untracked, counts);
+        status.uncommitted_removed = removed;
+    } else {
+        cache.lines.remove(dir);
     }
     let Some(branch) = observation.branch else {
         return Some(status);
     };
 
-    let fresh = cache
-        .entries
-        .get(dir)
-        .filter(|e| e.branch == branch && e.found.elapsed() < MAX_AGE);
-    let found = fresh.map_or_else(Instant::now, |e| e.found);
-    let base_branch = fresh.map_or_else(|| discover_base(dir, &branch), |e| e.base_branch.clone());
+    let base_branch = cache.base_branch(dir, &branch);
     status.base_branch = base_branch.clone();
     if branch == base_branch {
         cache.entries.remove(dir);
@@ -302,13 +375,11 @@ pub fn status(dir: &Path, cache: &mut Cache) -> Option<GitStatus> {
         cache.entries.remove(dir);
         return Some(status);
     };
-    if !fresh.is_some_and(|e| e.head == head && e.base == base) {
+    let same = |e: &Entry| e.head == head && e.base == base;
+    if !cache.entries.get(dir).is_some_and(same) {
         cache.entries.insert(
             dir.to_path_buf(),
             Entry {
-                branch,
-                base_branch,
-                found,
                 head,
                 base,
                 committed: None,
@@ -350,7 +421,7 @@ pub fn worker(on_change: impl Fn(Statuses) + Send + 'static) -> Sender<Vec<PathB
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            cache.entries.retain(|dir, _| dirs.contains(dir));
+            cache.retain(|dir| dirs.iter().any(|d| d == dir));
             let statuses: Statuses = dirs
                 .iter()
                 .filter_map(|dir| Some((dir.clone(), status(dir, &mut cache)?)))
@@ -369,7 +440,15 @@ mod tests {
     use super::*;
 
     fn run(dir: &Path, args: &[&str]) {
-        let output = Command::new("git")
+        let mut cmd = Command::new("git");
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(name);
+            }
+        }
+        let output = cmd
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -438,6 +517,36 @@ mod tests {
     }
 
     #[test]
+    fn a_base_branch_with_no_local_copy_is_the_one_of_origin() {
+        let origin = repo();
+        run(origin.path(), &["checkout", "-q", "-b", "feat"]);
+        std::fs::write(origin.path().join("b.txt"), "1\n").unwrap();
+        run(origin.path(), &["add", "."]);
+        run(origin.path(), &["commit", "-q", "-m", "second"]);
+        run(origin.path(), &["checkout", "-q", "main"]);
+        let tmp = tempfile::tempdir().unwrap();
+        let url = origin.path().display().to_string();
+        run(tmp.path(), &["clone", "-q", "-b", "feat", &url, "."]);
+        let status = status(tmp.path(), &mut Cache::default()).unwrap();
+        assert_eq!(status.base_branch, "origin/main");
+        assert_eq!((status.lines_added, status.lines_removed), (1, 0));
+    }
+
+    #[test]
+    fn a_changed_untracked_file_is_counted_again() {
+        let tmp = repo();
+        let mut cache = Cache::default();
+        let file = tmp.path().join("new.txt");
+        std::fs::write(&file, "a\n").unwrap();
+        let mut added = || status(tmp.path(), &mut cache).unwrap().uncommitted_added;
+        assert_eq!((added(), added()), (1, 1));
+        std::fs::write(&file, "a\nb\n").unwrap();
+        assert_eq!(added(), 2);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(added(), 0);
+    }
+
+    #[test]
     fn a_conflict_with_the_base_branch_is_predicted() {
         let tmp = repo();
         let dir = tmp.path();
@@ -466,6 +575,7 @@ mod tests {
                 behind: 1,
                 dirty: true,
                 upstream: true,
+                untracked: vec!["new.txt".into()],
             })
         );
         // Cut output is not a status.

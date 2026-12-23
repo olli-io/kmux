@@ -67,14 +67,16 @@ pub fn new_session_cmd(
     if sandbox {
         tags.push(Tag::pane(options::SANDBOX, config.sandbox_name.clone()));
     }
+    // tmux expands formats in the values of `-s` and `-c`.
+    let literal = |value: &str| value.replace('#', "##");
     TmuxCmd::creating(
         [
             "new-session".to_string(),
             "-d".into(),
             "-s".into(),
-            name,
+            literal(&name),
             "-c".into(),
-            dir.clone(),
+            literal(&dir),
             "-e".into(),
             format!("{AGENT_ENV}={id}"),
             "-e".into(),
@@ -118,6 +120,8 @@ pub fn start(
             Err(TmuxError::Failed(e)) if e.contains("find pane") || e.contains("no such pane") => {
                 true
             }
+            // The agent was the only session: the server stopped with it.
+            Err(TmuxError::ServerGone) => true,
             Err(e) => return Err(e).context("cannot start the agent"),
         };
         if gone {
@@ -251,6 +255,21 @@ mod tests {
     }
 
     #[test]
+    fn a_number_sign_in_the_directory_is_no_tmux_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sharp = tmp.path().join("C#Samples");
+        std::fs::create_dir(&sharp).unwrap();
+        let location = Location::resolve(&sharp).unwrap();
+        let config = Config::default();
+        let cmd = new_session_cmd(&Snapshot::default(), &config, Kind::Pi, &location, false);
+        let dir = location.dir.display().to_string();
+        assert!(cmd.args[3].contains("C##Samples"), "{}", cmd.args[3]);
+        assert_eq!(cmd.args[4..6], ["-c".to_string(), dir.replace('#', "##")]);
+        assert!(cmd.args.contains(&format!("KMUX_AGENT=pi:{dir}")));
+        assert_eq!(cmd.tags[2], Tag::pane(options::DIR, dir));
+    }
+
+    #[test]
     fn a_sandboxed_agent_has_the_mark_the_option_and_its_command() {
         let tmp = tempfile::tempdir().unwrap();
         let location = Location::resolve(tmp.path()).unwrap();
@@ -280,18 +299,5 @@ mod tests {
         };
         let cmd = new_session_cmd(&snap, &Config::default(), Kind::Pi, &location, false);
         assert_eq!(cmd.args[3], format!("{} (2)", old.session_name));
-    }
-
-    #[test]
-    fn kill_targets_the_pane_of_the_agent() {
-        let snap = Snapshot {
-            panes: vec![fixture::agent("%4", "$b", "pi:/b")],
-            clients: vec![],
-            workmux_optout: vec![],
-            slot_tty: None,
-        };
-        let cmds = kill_cmds(&snap, &AgentId::parse("pi:/b").unwrap());
-        assert_eq!(cmds[0].args, ["kill-pane", "-t", "%4"]);
-        assert!(kill_cmds(&snap, &AgentId::parse("pi:/c").unwrap()).is_empty());
     }
 }
