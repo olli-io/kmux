@@ -23,6 +23,8 @@ pub struct Entry {
 pub struct Inbox {
     dir: PathBuf,
     entries: HashMap<AgentId, Entry>,
+    /// The rejected files of the last scan: each is logged one time.
+    rejected: HashSet<PathBuf>,
 }
 
 /// Read one status file. The content is data only. A file that does not
@@ -63,21 +65,24 @@ impl Inbox {
         Inbox {
             dir,
             entries: HashMap::new(),
+            rejected: HashSet::new(),
         }
     }
 
-    /// Read each file of the directory again.
     pub fn rescan(&mut self) {
-        self.entries = status_files(&self.dir)
-            .iter()
-            .filter_map(|path| {
-                let entry = read_file(path);
-                if entry.is_none() {
+        let mut rejected = HashSet::new();
+        self.entries.clear();
+        for path in status_files(&self.dir) {
+            if let Some((id, entry)) = read_file(&path) {
+                self.entries.insert(id, entry);
+            } else {
+                if !self.rejected.contains(&path) {
                     tracing::warn!("rejected status file {}", path.display());
                 }
-                entry
-            })
-            .collect();
+                rejected.insert(path);
+            }
+        }
+        self.rejected = rejected;
     }
 
     pub fn get(&self, id: &AgentId) -> Option<&Entry> {
