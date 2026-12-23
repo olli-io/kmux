@@ -77,6 +77,8 @@ struct Daemon {
     git_dirs: Vec<PathBuf>,
     /// Not in tmux: a new daemon starts with no picker.
     picker: Option<Picker>,
+    /// A pass was done. The main loop resets it before a request.
+    passed: bool,
 }
 
 enum Flow {
@@ -172,6 +174,7 @@ impl Daemon {
             self.publish();
         }
         self.watch_git(false);
+        self.passed = true;
         Ok(snap)
     }
 
@@ -531,8 +534,6 @@ impl Daemon {
                     );
                 }
                 Ok(Msg::Status) => {
-                    // An agent that changes its status changed files, usually.
-                    self.watch_git(true);
                     rescan = true;
                     pending.get_or_insert(now);
                 }
@@ -543,25 +544,32 @@ impl Daemon {
                 Ok(Msg::Request(id, request)) => {
                     if std::mem::take(&mut rescan) {
                         self.inbox.rescan();
+                        self.watch_git(true);
                     }
-                    // A request does a pass now: it includes the pending events.
-                    let pass = !matches!(request, Request::Subscribe);
+                    self.passed = false;
                     if let Flow::Stop = self.request(id, request)? {
                         return Ok(());
                     }
-                    if pass {
+                    if self.passed {
+                        // The pass of the request included the pending events.
                         pending = None;
                         next_timer = Instant::now() + self.timer();
                     } else {
-                        // A new subscriber makes the timer faster.
+                        // The pending events stay. A new subscriber makes the
+                        // timer faster.
                         next_timer = next_timer.min(Instant::now() + self.timer());
                     }
                 }
                 Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) => {
-                    if pending.take().is_none() || std::mem::take(&mut rescan) {
+                    let changed = std::mem::take(&mut rescan);
+                    if pending.take().is_none() || changed {
                         // The timer also reads the status files again.
                         self.inbox.rescan();
+                    }
+                    if changed {
+                        // An agent that changes its status changed files, usually.
+                        self.watch_git(true);
                     }
                     self.observe()?;
                     if self.idle_since.is_some_and(|t| t.elapsed() >= IDLE_STOP) {
@@ -658,6 +666,7 @@ pub fn run(tmux: RealTmux) -> Result<()> {
         git_tx,
         git_dirs: Vec::new(),
         picker: None,
+        passed: false,
     };
     tracing::info!(pid = std::process::id(), "daemon started");
     let result = daemon.main_loop(&rx);
