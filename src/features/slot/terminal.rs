@@ -101,8 +101,8 @@ fn input(input: &Input, tx: &Sender<Msg>) {
     }
 }
 
-/// The picker in this terminal. `tx` gets the error of its request. Returns the message that stopped it, if
-/// one did. `Ctrl+c` stops the program.
+/// The picker in this terminal. `tx` gets the error of its request. Returns
+/// the message that stopped it, if one did. `Ctrl+c` stops the program.
 fn pick(
     tmux: &RealTmux,
     config: &Config,
