@@ -23,6 +23,7 @@ use server::Msg;
 use slot::Show;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -223,8 +224,11 @@ impl Daemon {
             .ok()
             .and_then(|payload| write_frame(&mut client.stream, &payload).ok());
         if sent.is_none() {
-            // The client is gone (usual for `_notify`) or does not read.
-            self.clients.remove(&id);
+            // The client is gone (usual for `_notify`) or does not read. The
+            // reader thread then sends `Msg::Closed`, which removes the entry
+            // and puts the slot pane back after `kmux slot`.
+            let _ = client.stream.shutdown(Shutdown::Both);
+            client.subscribed = false;
         }
     }
 
