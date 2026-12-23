@@ -204,6 +204,10 @@ impl App {
             }
             Mode::Normal => {}
         }
+        // `command` gives nothing when no agent is selected.
+        if matches!(key.code, KeyCode::Char(c) if self.keys.contains_key(&c)) {
+            return None;
+        }
         match action(key)? {
             Action::Down => self.move_to(self.cursor + 1, now),
             Action::Up => self.move_to(self.cursor.saturating_sub(1), now),
@@ -499,6 +503,9 @@ pub mod tests {
         );
         let g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE);
         assert_eq!(app.command(g), None, "no agent");
+        let a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+        app.keys.insert('a', app.keys[&'g'].clone());
+        assert_eq!(app.key(a, Instant::now()), None, "not the built-in action");
         app.set_snapshot(Some(snapshot(vec![agent("a", None, 0)])), Instant::now());
         assert_eq!(
             app.command(g),

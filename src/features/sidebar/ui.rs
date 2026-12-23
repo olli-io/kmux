@@ -392,6 +392,7 @@ fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     if app.mode == Mode::Help {
         entries = HELP
             .iter()
+            .filter(|(key, _)| !app.keys.keys().any(|c| c.to_string() == *key))
             .map(|(keys, text)| (keys.to_string(), text.to_string()))
             .collect();
         // The keys of the config, each with its label or its command.
@@ -780,6 +781,10 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("y -> files")));
         assert!(!rows.join("\n").contains("yazi"));
         assert!(!rows.join("\n").contains("Show keybinds"));
+        // A configured key replaces the built-in key.
+        app.keys.insert('l', app.keys[&'g'].clone());
+        let text = render(&mut app, 32, 20).join("\n");
+        assert!(text.contains("l -> lazygit") && !text.contains("Focus"));
         // No agent: the help is below the message.
         app.set_snapshot(Some(snapshot(vec![])), Instant::now());
         app.mode = Mode::Help;
