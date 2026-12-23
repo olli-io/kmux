@@ -192,7 +192,7 @@ fn a_configured_key_runs_its_command_in_the_directory_of_the_agent() {
     let sidebar = env.sidebar().id;
     env.wait("the tile", || env.capture(&sidebar).contains("alpha"));
 
-    // `g` is the key of the config, not "first".
+    // `g` is a key of the config only.
     env.keys(&sidebar, &["g"]);
     let out = env.path("projects/out");
     env.wait("the output of the command", || {

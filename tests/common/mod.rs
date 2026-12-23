@@ -217,7 +217,6 @@ impl Env {
             .unwrap_or_else(|| panic!("no pane for {agent}"))
     }
 
-    /// The number of clients of a session.
     pub fn clients(&self, session_id: &str) -> usize {
         self.tmux(&["list-clients", "-F", "#{session_id}"])
             .lines()
@@ -373,7 +372,6 @@ impl Env {
         (wire, first)
     }
 
-    /// The current snapshot of the daemon.
     pub fn snapshot(&self) -> serde_json::Value {
         self.subscribe().1
     }

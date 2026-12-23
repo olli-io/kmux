@@ -83,14 +83,13 @@ fn the_tile_shows_each_state_and_the_seen_rule_works() {
     };
     env.wait("the tiles", || !tile("alpha").is_empty());
 
-    // working: a spinner.
     report(&env, &a, "working");
     env.wait("status working", || {
         env.agent_field(&a, "status") == "working"
     });
     env.wait("the elapsed time", || tile("alpha").contains(" 0:"));
 
-    // waiting, not on view: `?`, first in the list, and in the window name.
+    // waiting, not on view: first in the list, and in the window name.
     report(&env, &b, "waiting");
     env.wait("status waiting", || {
         env.agent_field(&b, "status") == "waiting"
@@ -138,7 +137,6 @@ fn the_tile_shows_each_state_and_the_seen_rule_works() {
     env.ok(&["show", &a]);
     env.wait("seen", || env.agent_field(&a, "seen") == true);
 
-    // clear: no status.
     report(&env, &a, "clear");
     env.wait("no status", || env.agent_field(&a, "status").is_null());
 }
@@ -175,8 +173,8 @@ fn a_status_file_from_the_agent_process_arrives() {
     });
     assert!(env.agent_field(&a, "status_ts").as_u64().unwrap() > 1_700_000_000);
 
-    // The daemon deletes the file of an agent that is gone (after the grace time).
-    // The directory also has `panes/` (the agent id of each pane).
+    // The status directory has one status file. It also has `panes/` (the
+    // agent id of each pane).
     let files = || {
         std::fs::read_dir(env.path("status"))
             .unwrap()
