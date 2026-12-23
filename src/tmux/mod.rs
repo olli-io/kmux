@@ -7,6 +7,7 @@ pub mod snapshot;
 pub use command::{Tag, TmuxCmd, apply, run, self_command};
 pub use snapshot::{Pane, Role, Snapshot};
 
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -39,12 +40,19 @@ pub fn socket_from_env() -> PathBuf {
     {
         return PathBuf::from(path);
     }
+    default_socket()
+}
+
+fn default_socket() -> PathBuf {
     let base = std::env::var_os("TMUX_TMPDIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join(format!("tmux-{}", nix::unistd::getuid()))
-        .join("default")
+    let dir = base.join(format!("tmux-{}", nix::unistd::getuid()));
+    // With `-S`, tmux does not make this directory. If this fails, tmux
+    // reports the path.
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    dir.join("default")
 }
 
 /// True if this process is in a pane of the server at `socket`.
@@ -68,7 +76,9 @@ impl RealTmux {
 
     fn command(&self, argv: &[String]) -> Command {
         let mut cmd = Command::new("tmux");
-        cmd.arg("-S").arg(&self.socket).args(argv);
+        // `-u`: with a locale that is not UTF-8, tmux replaces the separator
+        // of the snapshot with `_`.
+        cmd.arg("-u").arg("-S").arg(&self.socket).args(argv);
         cmd
     }
 
