@@ -562,7 +562,7 @@ an indent of two columns, a yellow guide (`| `, or `╰ ` for the last one)
 and its branch (from the `HEAD` file of its git
 directory), or its directory name if it has no branch. The filter reads
 the path, and for these rows also the branch. The picker requests extended keys (modifyOtherKeys, kitty
-protocol) for `Shift+Enter`. No preview, no fzf, no workmux.
+protocol) for `Ctrl+Enter`. No preview, no fzf, no workmux.
 
 The picker is in the slot, in the two layouts: in the slot pane, or in the
 terminal of `kmux slot`. It draws a box with a border at the center (70 %
@@ -582,9 +582,9 @@ agent exists: `Esc` only clears the filter.
 
 | Key | Action |
 |---|---|
-| `Enter` | Agent: show it and focus the slot. Project: start `claude` there, sandboxed if the config has a `sandbox_command` |
-| `Shift+Enter`, `Ctrl+b` | Start `claude` bare in the directory of the row |
-| `Tab` | Select the kind for the directory of the row. `Enter` or `1`-`3` start it, `Ctrl+b` starts it bare |
+| `Enter` | Agent: show it and focus the slot. Project: start `claude` bare there |
+| `Ctrl+Enter`, `Ctrl+s` | Start `claude` in the directory of the row with its `sandbox_command`. No `sandbox_command`: an error |
+| `Tab` | Select the kind for the directory of the row. `Enter` or `1`-`3` start it bare, `Ctrl+Enter` or `Ctrl+s` starts it sandboxed |
 | `Ctrl+o` | Project: start the agent, do not show it, keep the picker |
 | `Ctrl+n` | New worktree: ask for a name in a small box (50 x 4) that floats at the center of the list. `Enter` runs `wt --yes switch --no-cd --format json [--create] <name>` (worktrunk) in the main worktree of the row; `--create` if the branch does not exist. Start an agent in the `path` of the answer. While `wt` runs, the box shows its command. `Backspace` in an empty box goes back to the list |
 | `Ctrl+d` | Delete worktree: only for a row whose directory is a linked worktree. Ask in a small box (60 columns) that floats at the center of the list: `y` deletes, a different key goes back. `y` runs `wt --yes remove --foreground <directory>` (worktrunk) in the main worktree; `wt` also deletes the branch if it adds no changes to the default branch. Then stop the agents of the directory and read the list again. If `wt` refuses (changes that are not committed), the box shows its message and asks again: `y` runs the command with `--force`. While `wt` runs, the box shows `wt remove ...` |

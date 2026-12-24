@@ -122,9 +122,9 @@ Type to filter: the filter reads the path and the branch. You can also type the 
 
 | Key | Function |
 | --- | --- |
-| `Enter` | Show the agent. If the directory has no agent, start claude there. |
-| `Shift+Enter`, `Ctrl+b` | Start claude without the sandbox |
-| `Tab` | Select the agent kind for the directory. Then `Enter` or `1`-`3` starts it, `Ctrl+b` starts it without the sandbox, and `Backspace` goes back. |
+| `Enter` | Show the agent. If the directory has no agent, start claude there without the sandbox. |
+| `Ctrl+Enter`, `Ctrl+s` | Start claude in the sandbox |
+| `Tab` | Select the agent kind for the directory. Then `Enter` or `1`-`3` starts it, `Ctrl+Enter` or `Ctrl+s` starts it in the sandbox, and `Backspace` goes back. |
 | `Ctrl+o` | If the directory has no agent, start claude in the background and keep the picker open |
 | `Ctrl+n` | Type a name in a small prompt, then make a git worktree with worktrunk and start claude in it |
 | `Ctrl+d` | Delete the linked git worktree of the row with worktrunk (`wt remove`). kmux asks first. The agents in the worktree stop. |
@@ -132,7 +132,8 @@ Type to filter: the filter reads the path and the branch. You can also type the 
 | `Down` / `Up`, `Ctrl+j` / `Ctrl+k` | Move the cursor |
 | `Esc` | Close the picker |
 
-- The picker starts an agent with its `sandbox_command` if the config has one.
+- The picker starts an agent without the sandbox. `Ctrl+Enter` or `Ctrl+s` uses
+  its `sandbox_command`. It is an error if the config has none.
 - `Ctrl+n` needs [worktrunk](https://worktrunk.dev). It runs
   `wt switch --create <name>` in the project of the row: the name `feat` in
   `~/git/app` gives `~/git/app.feat` on the branch `feat`, unless your

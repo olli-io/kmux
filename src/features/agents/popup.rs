@@ -386,14 +386,12 @@ impl Picker {
 
     fn key(&mut self, key: KeyEvent) -> Outcome {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        // A terminal in a tmux popup can give no Shift+Enter: Ctrl+b is the
+        // A terminal in a tmux popup can give no Ctrl+Enter: Ctrl+s is the
         // same key.
-        let bare = match key.code {
-            KeyCode::Enter => key.modifiers.contains(KeyModifiers::SHIFT),
-            KeyCode::Char('b') => ctrl,
-            _ => false,
-        };
-        let enter = key.code == KeyCode::Enter || bare;
+        let sandbox = ctrl && matches!(key.code, KeyCode::Enter | KeyCode::Char('s'));
+        // Shift+Enter starts nothing.
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        let enter = (key.code == KeyCode::Enter && !shift) || sandbox;
         match (&mut self.stage, key.code) {
             (Stage::Error(_), _) => self.stage = Stage::List,
             (_, KeyCode::Esc) => return Outcome::Cancel,
@@ -404,8 +402,8 @@ impl Picker {
             (Stage::List | Stage::Kind(..), KeyCode::Char('k' | 'p')) if ctrl => self.step(false),
 
             (Stage::List, _) if enter => match self.row() {
-                Some(Row::Agent(agent)) if !bare => return Outcome::Show(agent.id.clone()),
-                Some(row) => return Self::start(Kind::ALL[0], row.dir(), !bare, true),
+                Some(Row::Agent(agent)) if !sandbox => return Outcome::Show(agent.id.clone()),
+                Some(row) => return Self::start(Kind::ALL[0], row.dir(), sandbox, true),
                 None => {}
             },
             (Stage::List, KeyCode::Tab) => {
@@ -415,7 +413,7 @@ impl Picker {
             }
             (Stage::List, KeyCode::Char('o')) if ctrl => {
                 if let Some(Row::Project(dir)) = self.row() {
-                    return Self::start(Kind::ALL[0], &dir, true, false);
+                    return Self::start(Kind::ALL[0], &dir, false, false);
                 }
             }
             (Stage::List, KeyCode::Char('n')) if ctrl => {
@@ -450,10 +448,10 @@ impl Picker {
             (Stage::Kind(..), KeyCode::Char('j')) => self.step(true),
             (Stage::Kind(..), KeyCode::Char('k')) => self.step(false),
             (Stage::Kind(dir, cursor), _) if enter => {
-                return Self::start(Kind::ALL[*cursor], dir, !bare, true);
+                return Self::start(Kind::ALL[*cursor], dir, sandbox, true);
             }
             (Stage::Kind(dir, _), KeyCode::Char(c @ '1'..='3')) => {
-                return Self::start(Kind::ALL[c as usize - '1' as usize], dir, true, true);
+                return Self::start(Kind::ALL[c as usize - '1' as usize], dir, false, true);
             }
             (Stage::Kind(..), KeyCode::Backspace) => self.stage = Stage::List,
 
@@ -529,7 +527,7 @@ impl Picker {
                     input(
                         &[
                             ("enter", "show"),
-                            ("shift-enter", "bare"),
+                            ("ctrl-enter", "sandbox"),
                             ("tab", "pick agent"),
                         ],
                         "filter",
@@ -544,7 +542,7 @@ impl Picker {
                         ("n", "new worktree"),
                         ("d", "delete worktree"),
                         ("x", "kill"),
-                        ("b", "bare"),
+                        ("s", "sandbox"),
                     ]),
                 )
             }
@@ -552,7 +550,7 @@ impl Picker {
                 input(
                     &[
                         ("enter", "start"),
-                        ("shift-enter", "bare"),
+                        ("ctrl-enter", "sandbox"),
                         ("backspace", "back"),
                     ],
                     "agent",
@@ -845,8 +843,6 @@ fn agents(tmux: &RealTmux) -> Vec<Agent> {
 
 /// Do the work of one outcome. `Ok(true)`: the picker is complete.
 fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) -> Result<bool> {
-    // "Sandboxed" is the default only if the config has a sandbox command.
-    let sandboxed = |kind: Kind, sandbox: bool| sandbox && config.sandbox_command(kind).is_some();
     match outcome {
         Outcome::Continue | Outcome::Cancel => return Ok(false),
         Outcome::Show(id) => show(tmux, id, picker.on_error.take())?,
@@ -856,13 +852,13 @@ fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) 
             sandbox,
             show: true,
         } => {
-            let id = start(tmux, config, kind, Some(&dir), sandboxed(kind, sandbox))?;
+            let id = start(tmux, config, kind, Some(&dir), sandbox)?;
             show(tmux, id, picker.on_error.take())?;
         }
         Outcome::Start {
             kind, dir, sandbox, ..
         } => {
-            start(tmux, config, kind, Some(&dir), sandboxed(kind, sandbox))?;
+            start(tmux, config, kind, Some(&dir), sandbox)?;
             // The daemon adds the agent to its list in the next pass.
             let _ = proto::call(tmux.socket(), &Request::Notify);
             std::thread::sleep(std::time::Duration::from_millis(150));
@@ -889,7 +885,7 @@ fn act(tmux: &RealTmux, config: &Config, picker: &mut Picker, outcome: Outcome) 
         Outcome::Worktree(dir, name) => {
             let path = worktree::add(&dir, &name)?;
             let kind = Kind::ALL[0];
-            let id = start(tmux, config, kind, Some(&path), sandboxed(kind, true))?;
+            let id = start(tmux, config, kind, Some(&path), false)?;
             show(tmux, id, picker.on_error.take())?;
         }
     }
@@ -920,7 +916,7 @@ pub fn run_with(
     picker.border = border;
     picker.on_error = on_error;
     let mut terminal = ratatui::init();
-    // Shift+Enter is a key of its own only with extended keys: modifyOtherKeys
+    // Ctrl+Enter is a key of its own only with extended keys: modifyOtherKeys
     // for tmux (`extended-keys on`), the kitty protocol for a terminal.
     let _ = execute!(
         std::io::stdout(),
@@ -1062,7 +1058,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_starts_sandboxed_and_ctrl_b_starts_bare() {
+    fn enter_starts_bare_and_ctrl_enter_starts_sandboxed() {
         let web = PathBuf::from("/g/web");
         let mut picker = Picker::new(vec![], vec![web.clone()]);
         let start = |sandbox, show| Outcome::Start {
@@ -1071,11 +1067,13 @@ mod tests {
             sandbox,
             show,
         };
-        assert_eq!(picker.key(key(KeyCode::Enter)), start(true, true));
-        assert_eq!(picker.key(ctrl('b')), start(false, true));
+        assert_eq!(picker.key(key(KeyCode::Enter)), start(false, true));
+        assert_eq!(picker.key(ctrl('s')), start(true, true));
+        let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        assert_eq!(picker.key(ctrl_enter), start(true, true));
+        assert_eq!(picker.key(ctrl('o')), start(false, false));
         let shift_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT);
-        assert_eq!(picker.key(shift_enter), start(false, true));
-        assert_eq!(picker.key(ctrl('o')), start(true, false));
+        assert_eq!(picker.key(shift_enter), Outcome::Continue);
     }
 
     #[test]
@@ -1087,11 +1085,11 @@ mod tests {
         assert!(matches!(picker.stage, Stage::Kind(..)));
         picker.key(key(KeyCode::Down));
         assert_eq!(
-            picker.key(ctrl('b')),
+            picker.key(ctrl('s')),
             Outcome::Start {
                 kind: Kind::Opencode,
                 dir: PathBuf::from("/g/web"),
-                sandbox: false,
+                sandbox: true,
                 show: true,
             }
         );
@@ -1099,7 +1097,7 @@ mod tests {
             picker.key(key(KeyCode::Char('3'))),
             Outcome::Start {
                 kind: Kind::Pi,
-                sandbox: true,
+                sandbox: false,
                 ..
             }
         ));

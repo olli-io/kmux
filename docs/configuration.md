@@ -83,8 +83,8 @@ agents:
 - `kmux new claude --sandbox` uses `sandbox_command`. It is an error if the
   config has none for that kind.
 - `kmux new claude` always uses `command`.
-- The picker uses `sandbox_command` if there is one. `Shift+Enter` or `Ctrl+b`
-  uses `command`.
+- The picker uses `command`. `Ctrl+Enter` or `Ctrl+s` uses `sandbox_command`.
+  It is an error if the config has none for that kind.
 
 The sandbox must permit writes to `status_dir`. If not, the sidebar shows no
 status for the agent.
