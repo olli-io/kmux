@@ -458,43 +458,24 @@ the gruvbox material dark colours (medium contrast). The sidebar has
 the background `#141617`, the selected tile `#1d2021`.
 
 ```
-█      feat                12:05
-█  ▖▞  claude        +12 -3 * +5
-█  ▝   fix login             [T]
+█       feat                12:05
+█  ⣤⣸⠇  claude        +12 -3 * +5
+█  ⠈⠋⠀  fix login             [T]
 ────────────────────────────────
 ```
 
-The icon has the three lines of the tile. `sidebar.icons` selects the style:
+The icon has the three lines of the tile and 3 columns. It is braille dots,
+with lines two dots thick:
 
 ```
-blocks (default), 2 columns
-done   waiting   paused   working (4 frames; two blocks turn about the centre)
-       ▗▖                 ▗▖   ▖       ▗ 
-▖▞     ▝▘        ▌▐            ▖▝  ▌▐  ▘▗
-▝      ▝▘        ▘▝       ▝▘  ▝         ▘
+done   waiting   paused   none   working (first frames; two arcs turn about the centre)
+⠀⠀⣤    ⣠⠤⣄       ⣠⠀⣄      ⣠⣤⣄    ⢠⣤⡄  ⠀⣤⣄  ⠀⢠⣄  ⠀⠀⣄  ⠀⠀⣀  ⠀⠀⠀   10 frames
+⣤⣸⠇    ⠀⠴⠋       ⣿⠀⣿      ⣿⠀⣿    ⠀⠀⠀  ⠀⠀⠀  ⣀⠀⠉  ⣤⠀⠛  ⣶⠀⠿  ⣿⠀⣿
+⠈⠋⠀    ⠀⠛⠀       ⠙⠀⠋      ⠙⠛⠋    ⠘⠛⠃  ⠙⠛⠀  ⠙⠃⠀  ⠙⠀⠀  ⠉⠀⠀  ⠀⠀⠀
 ```
 
-`braille` (3 columns) and `braille-narrow` (2 columns):
-
-```
-        done   waiting   paused   working (first frames; two arcs turn about the centre)
-braille ⠀⠀⢠    ⡠⠤⢄       ⠀⠀⠀      ⠠⠤⠄  ⠀⠤⢄  ⠀⠠⢄  ⠀⠀⢄  ⠀⠀⢀  ⠀⠀⠀   10 frames
-        ⡀⢠⠃    ⠀⡠⠊       ⢸⠀⡇      ⠀⠀⠀  ⠀⠀⠀  ⡀⠀⠈  ⡄⠀⠘  ⡆⠀⠸  ⡇⠀⢸
-        ⠑⠁⠀    ⠀⠂⠀       ⠀⠀⠀      ⠐⠒⠂  ⠑⠒⠀  ⠑⠂⠀  ⠑⠀⠀  ⠁⠀⠀  ⠀⠀⠀
-
-narrow  ⠀⢠     ⡠⢄        ⠀⠀       ⠠⢄  ⠀⢄  ⠀⢀  ⠀⠀                    8 frames
-        ⡄⡇     ⠠⠊        ⡇⢸       ⠀⠀  ⡀⠈  ⡄⠘  ⡆⠸
-        ⠘⠀     ⠘⠀        ⠀⠀       ⠑⠂  ⠑⠀  ⠁⠀  ⠀⠀
-```
-
-`blocks` has an icon for an agent that has no status: a bar that is
-bright, then dim (2 frames, 500 ms each).
-
-```
-     
-▐▌  ▐▌ (dim)
-     
-```
+An agent that has no status (`none`) has the ring that the `working` frames
+turn on, in grey and with no animation.
 
 One `working` frame takes 100 ms. The frames are in `src/features/sidebar/ui.rs`.
 
@@ -502,7 +483,7 @@ One `working` frame takes 100 ms. The frames are in `src/features/sidebar/ui.rs`
 |---|---|
 | Background | `#141617`. The selected tile: `#1d2021`. |
 | Stripe | A full block (`█`), then two spaces. Colour by state, also on the selected tile. |
-| Icon | By state, as shown. `working` blue `#7daea3`, `waiting` red `#ea6962`, `done` green `#a9b665`, `paused` purple `#d3869b`, none: grey `#928374` (`blocks`: a bar, braille: empty). Dim when seen. |
+| Icon | By state, as shown. `working` blue `#7daea3`, `waiting` red `#ea6962`, `done` green `#a9b665`, `paused` purple `#d3869b`, none: grey `#928374`. Dim when seen. |
 | Line 1 | Worktree name, or project name. Bold for the agent on view, yellow on the selected tile. Right: time since the last status change (`m:ss`, `Nh`, `Nd`). |
 | Line 2 | Kind, then ` · ` and the sandbox if the agent has one (`claude · srt`). The worktree name on line 1 contains the project name. Right: git diff statistics. |
 | Line 3 | Pane title. Right: `[T]` when a terminal shows the home session of the agent. |
@@ -516,7 +497,15 @@ Order: `waiting`, then `done` not seen, then `working`, then the others. In a
 group, the most recent change is first. The order does not change while the
 cursor moved in the last 2 seconds.
 
-The spinner timer runs only while an agent is `working`.
+The `waiting` icon hops: two dots up and down again in 4 frames, then a rest
+of 8 frames. The `done` icon hops in the same way for 10 seconds after the
+status change. An icon does not hop when the agent is seen.
+
+The agent on view is seen at once. When it gets the `done` or `waiting`
+status while it is on view, its icon hops 3 times, then it is still. It also
+stops when a different agent comes on view.
+
+The spinner timer runs only while an agent is `working` or its icon hops.
 
 ### 8.2 Keys
 
@@ -623,7 +612,6 @@ kmux _sidebar | _daemon | _notify     Internal
 layout: tmux           # tmux: the slot is a tmux pane. kitty: a kitty split
 sidebar:
   width: 56            # columns
-  icons: blocks        # blocks, braille or braille-narrow
   align: middle        # the list: top, middle or bottom
   keys: {}             # key: shell command, for the selected agent
                        #   g: lazygit-in-a-window "$PWD"

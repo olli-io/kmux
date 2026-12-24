@@ -758,8 +758,9 @@ fn row_line(row: &Row, label: (Option<char>, String), now: u64, frame: usize) ->
 /// The symbol of an agent with no status, from the Nerd Fonts: U+EABC.
 const IDLE: char = '\u{eabc}';
 
-/// The pause symbol of the Nerd Fonts: `nf-md-pause`.
-const PAUSE: char = '\u{f03e4}';
+/// The symbol of a paused agent, from the Nerd Fonts: `nf-md-circle_outline`.
+/// It is the ring that the frames of `WORKING` turn on.
+const PAUSED: char = '\u{f0766}';
 
 /// The frames of the symbol of a working agent, from the Nerd Fonts:
 /// `nf-extra-progress_spinner_1` to `6`.
@@ -778,7 +779,7 @@ fn status_mark(status: Option<Status>, frame: usize) -> (Option<char>, Style) {
         Some(Status::Working) => (Some(WORKING[frame % WORKING.len()]), theme::BLUE),
         Some(Status::Waiting) => (Some('!'), DANGER),
         Some(Status::Done) => (Some('✓'), theme::GREEN),
-        Some(Status::Paused) => (Some(PAUSE), theme::PURPLE),
+        Some(Status::Paused) => (Some(PAUSED), theme::PURPLE),
         None => return (Some(IDLE), Style::default()),
     };
     (symbol, Style::default().fg(color))
@@ -1205,7 +1206,7 @@ mod tests {
         assert_eq!(name(Some(Status::Done)), (Some(theme::GREEN), mark(" ✓")));
         assert_eq!(
             name(Some(Status::Paused)),
-            (Some(theme::PURPLE), mark(" \u{f03e4}"))
+            (Some(theme::PURPLE), mark(" \u{f0766}"))
         );
         assert_eq!(name(None), (None, mark(" \u{eabc}")));
         // A project has no status color.

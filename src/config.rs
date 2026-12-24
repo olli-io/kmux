@@ -23,7 +23,6 @@ pub struct Config {
 pub struct Sidebar {
     /// Columns.
     pub width: u16,
-    pub icons: IconStyle,
     /// The vertical position of the list.
     pub align: Align,
     /// A key and its shell command. The command runs in `sh`, in the
@@ -96,19 +95,6 @@ pub enum Align {
     Bottom,
 }
 
-/// The glyphs of the state icons.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum IconStyle {
-    /// Quadrant blocks, 2 columns.
-    #[default]
-    Blocks,
-    /// Braille dots, 3 columns.
-    Braille,
-    /// Braille dots, 2 columns.
-    BrailleNarrow,
-}
-
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Agents {
@@ -143,7 +129,6 @@ impl Default for Sidebar {
     fn default() -> Self {
         Sidebar {
             width: 56,
-            icons: IconStyle::default(),
             align: Align::default(),
             keys: BTreeMap::new(),
         }
@@ -236,14 +221,6 @@ mod tests {
             Layout::Kitty
         );
         assert!(Config::parse("layout: splits\n").is_err());
-        assert!(Config::parse("sidebar:\n  icons: emoji\n").is_err());
-        assert_eq!(
-            Config::parse("sidebar:\n  icons: braille-narrow\n")
-                .unwrap()
-                .sidebar
-                .icons,
-            IconStyle::BrailleNarrow
-        );
         assert_eq!(
             Config::parse("sidebar:\n  align: bottom\n")
                 .unwrap()

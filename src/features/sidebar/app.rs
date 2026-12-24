@@ -1,7 +1,7 @@
 //! The state of the sidebar. No input or output here.
 
 use super::keymap::{Action, action};
-use crate::config::{Align, IconStyle, Key};
+use crate::config::{Align, Key};
 use crate::domain::{Agent, AgentId, Status, sort_agents};
 use crate::proto::{Request, SnapshotMsg};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -39,10 +39,27 @@ pub struct App {
     pub mode: Mode,
     /// The last error of a request.
     pub message: Option<String>,
-    pub icons: IconStyle,
     pub align: Align,
     /// The keys of the config (`sidebar.keys`).
     pub keys: BTreeMap<char, Key>,
+    /// The agent that got a status while it was on view: its id, the time
+    /// of the status, and when the sidebar got it.
+    status_on_view: Option<(AgentId, u64, Instant)>,
+}
+
+/// The time that the icon of a `done` agent hops.
+const DONE_HOP_SECS: u64 = 10;
+
+/// The icon of the agent hops: the agent is `waiting`, or `done` for less
+/// than `DONE_HOP_SECS`. It does not hop when the user saw the agent.
+/// `now`: the unix time.
+pub fn hops(agent: &Agent, now: u64) -> bool {
+    !agent.seen
+        && match agent.status {
+            Some(Status::Waiting) => true,
+            Some(Status::Done) => now.saturating_sub(agent.status_ts) < DONE_HOP_SECS,
+            _ => false,
+        }
 }
 
 impl Default for App {
@@ -58,9 +75,9 @@ impl Default for App {
             focused: true,
             mode: Mode::Normal,
             message: None,
-            icons: IconStyle::default(),
             align: Align::default(),
             keys: BTreeMap::new(),
+            status_on_view: None,
         }
     }
 }
@@ -85,16 +102,18 @@ impl App {
         self.snapshot.as_ref()?.on_view.as_ref()
     }
 
-    pub fn any_working(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|s| s.agents.iter().any(|a| a.status == Some(Status::Working)))
+    fn status_ts(&self, id: &AgentId) -> Option<u64> {
+        let agents = &self.snapshot.as_ref()?.agents;
+        Some(agents.iter().find(|a| &a.id == id)?.status_ts)
     }
 
-    pub fn any_without_status(&self) -> bool {
-        self.snapshot
+    /// The agent got its status while it was on view, and is on view since
+    /// then: when the sidebar got the status.
+    pub fn status_on_view(&self, agent: &Agent) -> Option<Instant> {
+        self.status_on_view
             .as_ref()
-            .is_some_and(|s| s.agents.iter().any(|a| a.status.is_none()))
+            .filter(|(id, ts, _)| *id == agent.id && *ts == agent.status_ts)
+            .map(|(.., at)| *at)
     }
 
     /// The time when the order can change again.
@@ -104,7 +123,16 @@ impl App {
 
     pub fn set_snapshot(&mut self, snapshot: Option<SnapshotMsg>, now: Instant) {
         let old_on_view = self.on_view().cloned();
+        let old_ts = old_on_view.as_ref().and_then(|id| self.status_ts(id));
         self.snapshot = snapshot;
+        if self.on_view() != old_on_view.as_ref() {
+            self.status_on_view = None;
+        } else if let Some(id) = &old_on_view
+            && let Some(ts) = self.status_ts(id)
+            && Some(ts) != old_ts
+        {
+            self.status_on_view = Some((id.clone(), ts, now));
+        }
         if let Mode::ConfirmStop(id) = &self.mode
             && !self.order_source().iter().any(|a| &a.id == id)
         {

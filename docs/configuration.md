@@ -14,7 +14,6 @@ layout: tmux
 
 sidebar:
   width: 48
-  icons: braille
   align: top
   keys:
     o: xdg-open "$KMUX_DIR"
@@ -46,7 +45,6 @@ agents:
 | --- | --- | --- | --- |
 | `layout` | `tmux` or `kitty` | `tmux` | Where the slot is: a tmux pane or a [kitty split](#layout-kitty) |
 | `sidebar.width` | number, 10 or more | `56` | Width of the sidebar in columns |
-| `sidebar.icons` | `blocks`, `braille` or `braille-narrow` | `blocks` | Style of the status icons |
 | `sidebar.align` | `top`, `middle` or `bottom` | `middle` | Vertical position of the agent list |
 | `sidebar.keys` | map | empty | Your own [sidebar keys](#sidebarkeys) |
 | `status_dir` | path | `/tmp/kmux-$UID/status` | Directory for the status files |

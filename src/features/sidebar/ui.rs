@@ -1,9 +1,10 @@
 //! Drawing of the sidebar: three lines and a divider for each agent (8.1).
 //! The layout is the workmux `tiles` layout. The colours are gruvbox material dark.
 
-use super::app::{App, Mode, TILE_PITCH};
+use super::SPIN;
+use super::app::{App, Mode, TILE_PITCH, hops};
 use super::keymap::HELP;
-use crate::config::{Align, IconStyle};
+use crate::config::Align;
 use crate::domain::{Agent, GitStatus, Status};
 use crate::theme;
 use ratatui::{
@@ -13,6 +14,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Clear, Paragraph, Wrap},
 };
+use std::time::Instant;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The background of the sidebar.
@@ -82,122 +84,104 @@ fn status_color(status: Option<Status>) -> Color {
 /// An icon: three rows, one row for each line of a tile.
 type Icon = [&'static str; 3];
 
-/// The icons of one style. The empty cells of a braille icon are U+2800.
-pub struct Icons {
-    /// Columns.
-    width: usize,
-    done: Icon,
-    waiting: Icon,
-    paused: Icon,
-    /// The frames of the animation.
-    working: &'static [Icon],
-    /// The frames of an agent that has no status.
-    none: &'static [Icon],
-    /// For each `none` frame: the frame is dim. Empty: no frame is dim.
-    none_dim: &'static [bool],
+/// The columns of an icon.
+const ICON_WIDTH: usize = 3;
+
+// The icons are braille dots. Their lines are two dots thick. An empty cell
+// is U+2800.
+/// The frames of a hop: the icon at rest, then each step up.
+type Hop = [Icon; 3];
+
+/// The spinner frames that an icon rests between two hops.
+const HOP_REST: usize = 8;
+
+/// The spinner frames of one hop and its rest.
+const HOP_CYCLE: usize = 4 + HOP_REST;
+
+/// The number of hops for a status that the agent on view gets.
+const ON_VIEW_HOPS: usize = 3;
+
+const DONE: Hop = [
+    ["\u{2800}\u{2800}⣤", "⣤⣸⠇", "⠈⠋\u{2800}"],
+    ["\u{2800}⢀⡶", "⢶⣼⠃", "\u{2800}⠁\u{2800}"],
+    ["\u{2800}⢠⡟", "⠻⡾⠁", "\u{2800}\u{2800}\u{2800}"],
+];
+
+const WAITING: Hop = [
+    ["⣠⠤⣄", "\u{2800}⠴⠋", "\u{2800}⠛\u{2800}"],
+    ["⠴⠒⣦", "\u{2800}⣚⠁", "\u{2800}⠉\u{2800}"],
+    ["⠚⢉⡷", "\u{2800}⣭\u{2800}", "\u{2800}\u{2800}\u{2800}"],
+];
+
+/// A pause symbol: two bars that have no outer corners.
+const PAUSED_ICON: Icon = ["⣠\u{2800}⣄", "⣿\u{2800}⣿", "⠙\u{2800}⠋"];
+
+/// The frames of the animation: two arcs turn about the centre.
+const WORKING: [Icon; 10] = [
+    ["⢠⣤⡄", "\u{2800}\u{2800}\u{2800}", "⠘⠛⠃"],
+    ["\u{2800}⣤⣄", "\u{2800}\u{2800}\u{2800}", "⠙⠛\u{2800}"],
+    ["\u{2800}⢠⣄", "⣀\u{2800}⠉", "⠙⠃\u{2800}"],
+    ["\u{2800}\u{2800}⣄", "⣤\u{2800}⠛", "⠙\u{2800}\u{2800}"],
+    ["\u{2800}\u{2800}⣀", "⣶\u{2800}⠿", "⠉\u{2800}\u{2800}"],
+    [
+        "\u{2800}\u{2800}\u{2800}",
+        "⣿\u{2800}⣿",
+        "\u{2800}\u{2800}\u{2800}",
+    ],
+    ["⣀\u{2800}\u{2800}", "⠿\u{2800}⣶", "\u{2800}\u{2800}⠉"],
+    ["⣠\u{2800}\u{2800}", "⠛\u{2800}⣤", "\u{2800}\u{2800}⠋"],
+    ["⣠⡄\u{2800}", "⠉\u{2800}⣀", "\u{2800}⠘⠋"],
+    ["⣠⣤\u{2800}", "\u{2800}\u{2800}\u{2800}", "\u{2800}⠛⠋"],
+];
+
+/// An agent with no status: the ring that the frames of `WORKING` turn on.
+const NO_STATUS_ICON: Icon = ["⣠⣤⣄", "⣿\u{2800}⣿", "⠙⠛⠋"];
+
+/// An icon that hops: up through its frames, down again, then a rest.
+/// Frame 0 is the icon at rest.
+fn hop(frames: &Hop, frame: usize) -> Icon {
+    let hop = HOP_CYCLE - HOP_REST;
+    let step = match frame % HOP_CYCLE {
+        i if i < frames.len() => i,
+        i if i < hop => hop - i,
+        _ => 0,
+    };
+    frames[step]
 }
 
-/// The spinner frames that one `none` frame takes.
-pub const NONE_STEP: usize = 5;
-
-const ICONS_3: Icons = Icons {
-    width: 3,
-    done: ["\u{2800}\u{2800}⢠", "⡀⢠⠃", "⠑⠁\u{2800}"],
-    waiting: ["⡠⠤⢄", "\u{2800}⡠⠊", "\u{2800}⠂\u{2800}"],
-    paused: [
-        "\u{2800}\u{2800}\u{2800}",
-        "⢸\u{2800}⡇",
-        "\u{2800}\u{2800}\u{2800}",
-    ],
-    working: &[
-        ["⠠⠤⠄", "\u{2800}\u{2800}\u{2800}", "⠐⠒⠂"],
-        ["\u{2800}⠤⢄", "\u{2800}\u{2800}\u{2800}", "⠑⠒\u{2800}"],
-        ["\u{2800}⠠⢄", "⡀\u{2800}⠈", "⠑⠂\u{2800}"],
-        ["\u{2800}\u{2800}⢄", "⡄\u{2800}⠘", "⠑\u{2800}\u{2800}"],
-        ["\u{2800}\u{2800}⢀", "⡆\u{2800}⠸", "⠁\u{2800}\u{2800}"],
-        [
-            "\u{2800}\u{2800}\u{2800}",
-            "⡇\u{2800}⢸",
-            "\u{2800}\u{2800}\u{2800}",
-        ],
-        ["⡀\u{2800}\u{2800}", "⠇\u{2800}⢰", "\u{2800}\u{2800}⠈"],
-        ["⡠\u{2800}\u{2800}", "⠃\u{2800}⢠", "\u{2800}\u{2800}⠊"],
-        ["⡠⠄\u{2800}", "⠁\u{2800}⢀", "\u{2800}⠐⠊"],
-        ["⡠⠤\u{2800}", "\u{2800}\u{2800}\u{2800}", "\u{2800}⠒⠊"],
-    ],
-    none: &[["   ", "   ", "   "]],
-    none_dim: &[],
-};
-
-const ICONS_2: Icons = Icons {
-    width: 2,
-    done: ["\u{2800}⢠", "⡄⡇", "⠘\u{2800}"],
-    waiting: ["⡠⢄", "⠠⠊", "⠘\u{2800}"],
-    paused: ["\u{2800}\u{2800}", "⡇⢸", "\u{2800}\u{2800}"],
-    working: &[
-        ["⠠⢄", "\u{2800}\u{2800}", "⠑⠂"],
-        ["\u{2800}⢄", "⡀⠈", "⠑\u{2800}"],
-        ["\u{2800}⢀", "⡄⠘", "⠁\u{2800}"],
-        ["\u{2800}\u{2800}", "⡆⠸", "\u{2800}\u{2800}"],
-        ["\u{2800}\u{2800}", "⠇⢰", "\u{2800}\u{2800}"],
-        ["⡀\u{2800}", "⠃⢠", "\u{2800}⠈"],
-        ["⡠\u{2800}", "⠁⢀", "\u{2800}⠊"],
-        ["⡠⠄", "\u{2800}\u{2800}", "⠐⠊"],
-    ],
-    none: &[["  ", "  ", "  "]],
-    none_dim: &[],
-};
-
-const ICONS_BLOCKS: Icons = Icons {
-    width: 2,
-    // Quadrants only, three half rows.
-    done: ["  ", "▖▞", "▝ "],
-    // An exclamation mark: a gap is between the bar and the dot.
-    waiting: ["▗▖", "▝▘", "▝▘"],
-    // Three half rows, as `done`.
-    paused: ["  ", "▌▐", "▘▝"],
-    working: &[
-        ["▗▖", "  ", "▝▘"],
-        [" ▖", "▖▝", "▝ "],
-        ["  ", "▌▐", "  "],
-        ["▗ ", "▘▗", " ▘"],
-    ],
-    // A bar that is bright, then dim.
-    none: &[["  ", "▐▌", "  "], ["  ", "▐▌", "  "]],
-    none_dim: &[false, true],
-};
-
-impl Icons {
-    pub fn of(style: IconStyle) -> &'static Icons {
-        match style {
-            IconStyle::Blocks => &ICONS_BLOCKS,
-            IconStyle::Braille => &ICONS_3,
-            IconStyle::BrailleNarrow => &ICONS_2,
-        }
+fn icon(status: Option<Status>, frame: usize) -> Icon {
+    match status {
+        Some(Status::Working) => WORKING[frame % WORKING.len()],
+        Some(Status::Waiting) => hop(&WAITING, frame),
+        Some(Status::Done) => hop(&DONE, frame),
+        Some(Status::Paused) => PAUSED_ICON,
+        None => NO_STATUS_ICON,
     }
+}
 
-    pub fn animates_none(&self) -> bool {
-        self.none.len() > 1
+/// The frame for the icon of an agent. `None`: the icon is still.
+/// `frame`: the spinner frame. `now`: the unix time.
+fn icon_frame(app: &App, agent: &Agent, frame: usize, now: u64, at: Instant) -> Option<usize> {
+    if agent.status == Some(Status::Working) {
+        return Some(frame);
     }
+    if !matches!(agent.status, Some(Status::Waiting | Status::Done)) {
+        return None;
+    }
+    // The user looks at the agent on view: its icon hops a small number of
+    // times, from the time of the status.
+    if let Some(since) = app.status_on_view(agent) {
+        let frames = at.saturating_duration_since(since).as_millis() / SPIN.as_millis();
+        return Some(frames as usize).filter(|f| *f < ON_VIEW_HOPS * HOP_CYCLE);
+    }
+    hops(agent, now).then_some(frame)
+}
 
-    fn get(&self, status: Option<Status>, frame: usize) -> Icon {
-        match status {
-            Some(Status::Working) => self.working[frame % self.working.len()],
-            Some(Status::Waiting) => self.waiting,
-            Some(Status::Done) => self.done,
-            Some(Status::Paused) => self.paused,
-            None => self.none[frame / NONE_STEP % self.none.len()],
-        }
-    }
-
-    /// The icon of this state is dim in this frame.
-    fn dim(&self, status: Option<Status>, frame: usize) -> bool {
-        status.is_none()
-            && self
-                .none_dim
-                .get(frame / NONE_STEP % self.none.len())
-                .is_some_and(|dim| *dim)
-    }
+/// An icon moves: the animation timer must run.
+pub fn animates(app: &App, now: u64, at: Instant) -> bool {
+    app.agents()
+        .iter()
+        .any(|agent| icon_frame(app, agent, 0, now, at).is_some())
 }
 
 fn width_of(spans: &[Span]) -> usize {
@@ -286,14 +270,13 @@ pub fn tile(
     on_view: bool,
     selected: bool,
     width: usize,
-    icons: &Icons,
     frame: usize,
     now: u64,
 ) -> [Line<'static>; 3] {
     let status_style = Style::default().fg(status_color(agent.status));
     let stripe = status_style;
     let mut icon_style = status_style;
-    if (agent.seen && agent.status != Some(Status::Working)) || icons.dim(agent.status, frame) {
+    if agent.seen && agent.status != Some(Status::Working) {
         icon_style = icon_style.add_modifier(Modifier::DIM);
     }
     let (text_dim, title_style) = if selected {
@@ -317,7 +300,7 @@ pub fn tile(
     // The worktree name contains the project name, thus line two has the kind
     // only, and the sandbox if the agent has one.
     let primary = agent.worktree.as_deref().unwrap_or(&agent.project);
-    let body = width.saturating_sub(CHROME + icons.width);
+    let body = width.saturating_sub(CHROME + ICON_WIDTH);
     let time = Span::styled(elapsed(agent.status_ts, now), text_dim);
     let stats = agent
         .git
@@ -329,7 +312,7 @@ pub fn tile(
         Vec::new()
     };
 
-    let icon = icons.get(agent.status, frame);
+    let icon = icon(agent.status, frame);
     let line = |icon: Span<'static>, body: Vec<Span<'static>>| {
         let mut spans = vec![Span::styled("█  ", stripe), icon, Span::raw("  ")];
         spans.extend(body);
@@ -437,8 +420,9 @@ fn hint_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// Draw the sidebar. `frame` is the spinner frame, `now` the unix time.
-pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
+/// Draw the sidebar. `frame` is the spinner frame, `now` the unix time, `at`
+/// the time of this frame.
+pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64, at: Instant) {
     let area = f.area();
     f.buffer_mut().set_style(area, Style::default().bg(BG));
     let footer = footer_lines(app);
@@ -504,8 +488,7 @@ pub fn draw(f: &mut Frame, app: &mut App, frame: usize, now: u64) {
                 on_view.as_ref() == Some(&agent.id),
                 i == app.cursor,
                 list.width as usize,
-                Icons::of(app.icons),
-                frame,
+                icon_frame(app, agent, frame, now, at).unwrap_or(0),
                 now,
             );
             lines.extend(rows);
@@ -555,11 +538,12 @@ mod tests {
     use super::super::app::tests::{agent, snapshot};
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
-    use std::time::Instant;
 
     fn render(app: &mut App, width: u16, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|f| draw(f, app, 2, 1000)).unwrap();
+        terminal
+            .draw(|f| draw(f, app, 2, 1000, Instant::now()))
+            .unwrap();
         let buffer = terminal.backend().buffer().clone();
         (0..height)
             .map(|y| {
@@ -575,11 +559,82 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_icon_hops_until_the_user_saw_it() {
+        let app = App::default();
+        let mut agent = agent("app", Some(Status::Waiting), 0);
+        let top = |frame| {
+            tile(&agent, false, false, 32, frame, 1000)[0].spans[1]
+                .content
+                .to_string()
+        };
+        let steps: Vec<String> = (0..13).map(top).collect();
+        let (rest, up, high) = ("⣠⠤⣄", "⠴⠒⣦", "⠚⢉⡷");
+        assert_eq!(steps[..5], [rest, up, high, up, rest]);
+        assert!(steps[5..12].iter().all(|s| s == rest));
+        assert_eq!(steps[13 - 1], rest);
+        assert_eq!(top(14), high);
+        let at = Instant::now();
+        assert_eq!(icon_frame(&app, &agent, 14, 1000, at), Some(14));
+        agent.seen = true;
+        assert_eq!(icon_frame(&app, &agent, 14, 1000, at), None);
+    }
+
+    #[test]
+    fn a_done_icon_hops_for_10_seconds_or_until_the_user_saw_it() {
+        let app = App::default();
+        let mut agent = agent("app", Some(Status::Done), 1000);
+        let at = Instant::now();
+        assert_eq!(icon_frame(&app, &agent, 2, 1000, at), Some(2));
+        assert_eq!(icon_frame(&app, &agent, 2, 1009, at), Some(2));
+        assert_eq!(icon_frame(&app, &agent, 2, 1010, at), None);
+        agent.seen = true;
+        assert_eq!(icon_frame(&app, &agent, 2, 1000, at), None);
+        let high = tile(&agent, false, false, 32, 2, 1000)[0].spans[1]
+            .content
+            .to_string();
+        assert_eq!(high, "\u{2800}⢠⡟");
+    }
+
+    #[test]
+    fn the_icon_of_the_agent_on_view_hops_3_times_for_a_new_status() {
+        let mut app = App::default();
+        let start = Instant::now();
+        let on_view = |status, ts, seen| {
+            let mut agent = agent("app", status, ts);
+            agent.seen = seen;
+            let mut snapshot = snapshot(vec![agent.clone()]);
+            snapshot.on_view = Some(agent.id.clone());
+            (agent, Some(snapshot))
+        };
+        let (working, msg) = on_view(Some(Status::Working), 900, false);
+        app.set_snapshot(msg, start);
+        assert_eq!(icon_frame(&app, &working, 7, 1000, start), Some(7));
+        // The status changes while the agent is on view. The daemon sets
+        // "seen" for the agent on view.
+        let (done, msg) = on_view(Some(Status::Done), 1000, true);
+        app.set_snapshot(msg, start);
+        let after = |frames: u32| start + SPIN * frames;
+        // The frames start at the time of the status.
+        assert_eq!(icon_frame(&app, &done, 7, 1000, after(2)), Some(2));
+        assert_eq!(icon_frame(&app, &done, 7, 1003, after(35)), Some(35));
+        assert_eq!(icon_frame(&app, &done, 7, 1003, after(36)), None);
+        assert!(animates(&app, 1003, after(35)));
+        assert!(!animates(&app, 1003, after(36)));
+        // A different agent comes on view, then this agent again: no hop.
+        let mut away = snapshot(vec![done.clone()]);
+        away.on_view = None;
+        app.set_snapshot(Some(away), start);
+        let (done, msg) = on_view(Some(Status::Done), 1000, true);
+        app.set_snapshot(msg, start);
+        assert_eq!(icon_frame(&app, &done, 7, 1000, after(2)), None);
+    }
+
+    #[test]
     fn a_paused_agent_has_the_pause_icon_in_purple() {
         let agent = agent("app", Some(Status::Paused), 0);
-        let lines = tile(&agent, false, false, 32, &ICONS_BLOCKS, 0, 1000);
+        let lines = tile(&agent, false, false, 32, 0, 1000);
         let icons: Vec<&str> = lines.iter().map(|l| l.spans[1].content.as_ref()).collect();
-        assert_eq!(icons, ["  ", "▌▐", "▘▝"]);
+        assert_eq!(icons, ["⣠\u{2800}⣄", "⣿\u{2800}⣿", "⠙\u{2800}⠋"]);
         for line in &lines {
             assert_eq!(line.spans[0].style.fg, Some(theme::PURPLE));
             assert_eq!(line.spans[1].style.fg, Some(theme::PURPLE));

@@ -20,7 +20,7 @@ use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-const SPIN: Duration = Duration::from_millis(100);
+pub(super) const SPIN: Duration = Duration::from_millis(100);
 /// The elapsed times are drawn again after this time: they show seconds.
 const CLOCK: Duration = Duration::from_secs(1);
 
@@ -33,7 +33,6 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
     let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange);
     let start = Instant::now();
     let mut app = App::default();
-    app.icons = config.icons;
     app.align = config.align;
     app.keys = config.keys;
 
@@ -41,14 +40,15 @@ pub fn run(tmux_socket: &Path, config: crate::config::Sidebar) -> Result<()> {
     let result = (|| -> Result<Option<u32>> {
         loop {
             let frame = (start.elapsed().as_millis() / SPIN.as_millis()) as usize;
-            terminal.draw(|f| ui::draw(f, &mut app, frame, now_secs()))?;
-
+            // One time for the frame and for the timer: an icon that hops
+            // gets its frame at rest before the timer becomes slow.
+            let secs = now_secs();
             let now = Instant::now();
+            terminal.draw(|f| ui::draw(f, &mut app, frame, secs, now))?;
+
             // The animation timers run only while an agent needs them.
-            let mut timeout = if app.any_working() {
+            let mut timeout = if ui::animates(&app, secs, now) {
                 SPIN
-            } else if app.any_without_status() && ui::Icons::of(app.icons).animates_none() {
-                SPIN * ui::NONE_STEP as u32
             } else {
                 CLOCK
             };
