@@ -21,13 +21,71 @@ pub struct Config {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sidebar {
-    /// Columns.
-    pub width: u16,
+    width: Percent,
+    /// Columns. The limits of `width`.
+    min_width: u16,
+    max_width: u16,
     /// The vertical position of the list.
     pub align: Align,
     /// A key and its shell command. The command runs in `sh`, in the
     /// directory of the selected agent. It replaces a built-in key.
     pub keys: BTreeMap<char, Key>,
+}
+
+/// A part of the terminal width: `20%`. A number with no `%` is an error: in
+/// an old config it is a number of columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "serde_yaml::Value")]
+pub struct Percent(u16);
+
+impl Percent {
+    const MIN: u16 = 10;
+    const MAX: u16 = 90;
+}
+
+/// The width of the sidebar: a percentage with limits in columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Width {
+    pub percent: Percent,
+    pub min: u16,
+    pub max: u16,
+}
+
+impl Width {
+    /// The columns of the sidebar in a window of `total` columns.
+    pub fn columns(self, total: u16) -> u16 {
+        let columns = u32::from(total) * u32::from(self.percent.0) / 100;
+        (columns as u16).max(self.min).min(self.max)
+    }
+}
+
+impl Sidebar {
+    pub fn width(&self) -> Width {
+        Width {
+            percent: self.width,
+            min: self.min_width,
+            max: self.max_width,
+        }
+    }
+}
+
+impl TryFrom<serde_yaml::Value> for Percent {
+    type Error = String;
+
+    fn try_from(value: serde_yaml::Value) -> Result<Self, String> {
+        value
+            .as_str()
+            .and_then(|text| text.strip_suffix('%')?.trim().parse().ok())
+            .filter(|n| (Self::MIN..=Self::MAX).contains(n))
+            .map(Percent)
+            .ok_or_else(|| {
+                format!(
+                    "the width must be a percentage from {}% to {}%, for example 20%",
+                    Self::MIN,
+                    Self::MAX
+                )
+            })
+    }
 }
 
 /// Where `kmux` puts the slot.
@@ -128,7 +186,9 @@ impl Default for Config {
 impl Default for Sidebar {
     fn default() -> Self {
         Sidebar {
-            width: 56,
+            width: Percent(20),
+            min_width: 30,
+            max_width: 60,
             align: Align::default(),
             keys: BTreeMap::new(),
         }
@@ -171,9 +231,11 @@ impl Config {
 
     pub fn parse(text: &str) -> Result<Self> {
         let config: Config = serde_yaml::from_str(text)?;
+        let Width { min, max, .. } = config.sidebar.width();
+        anyhow::ensure!(min >= 10, "sidebar.min_width must be 10 or more");
         anyhow::ensure!(
-            config.sidebar.width >= 10,
-            "sidebar.width must be 10 or more"
+            min <= max,
+            "sidebar.min_width ({min}) must not be more than sidebar.max_width ({max})"
         );
         Ok(config)
     }
@@ -262,10 +324,10 @@ mod tests {
     #[test]
     fn a_partial_file_keeps_the_other_defaults() {
         let config = Config::parse(
-            "sidebar:\n  width: 40\nagents:\n  claude:\n    command: \"srt claude\"\n",
+            "sidebar:\n  width: 40%\nagents:\n  claude:\n    command: \"srt claude\"\n",
         )
         .unwrap();
-        assert_eq!(config.sidebar.width, 40);
+        assert_eq!(config.sidebar.width, Percent(40));
         assert_eq!(config.command(Kind::Claude), "srt claude");
         assert_eq!(config.sandbox_command(Kind::Claude), None);
         let config =
@@ -290,12 +352,52 @@ mod tests {
     #[test]
     fn a_file_with_no_keys_gives_the_defaults() {
         for text in ["", "\n  \n", "# sidebar:\n"] {
-            assert_eq!(Config::parse(text).unwrap().sidebar.width, 56, "{text:?}");
+            assert_eq!(
+                Config::parse(text).unwrap().sidebar.width,
+                Percent(20),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_width_is_a_percentage() {
+        for width in ["10%", "90%", "\"28%\""] {
+            assert!(Config::parse(&format!("sidebar:\n  width: {width}\n")).is_ok());
+        }
+        for width in ["56", "9%", "91%", "-20%", "x%", "\"28\""] {
+            let error = Config::parse(&format!("sidebar:\n  width: {width}\n")).unwrap_err();
+            assert!(error.to_string().contains("percentage"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_width_has_limits_in_columns() {
+        let width = Config::default().sidebar.width();
+        assert_eq!(width.columns(80), 30);
+        assert_eq!(width.columns(200), 40);
+        assert_eq!(width.columns(400), 60);
+        let parse = |text: &str| Config::parse(&format!("sidebar: {{{text}}}\n"));
+        let width = parse("width: 90%, min_width: 10, max_width: 65535")
+            .unwrap()
+            .sidebar
+            .width();
+        assert_eq!(width.columns(5), 10);
+        assert_eq!(width.columns(u16::MAX), 58981);
+        let width = parse("min_width: 45, max_width: 45").unwrap().sidebar;
+        assert_eq!(width.width().columns(200), 45);
+        for text in [
+            "min_width: 9",
+            "min_width: 61",
+            "max_width: 29",
+            "max_width: 50%",
+        ] {
+            assert!(parse(text).is_err(), "{text}");
         }
     }
 
     #[test]
     fn an_unknown_key_is_an_error() {
-        assert!(Config::parse("sidebr:\n  width: 40\n").is_err());
+        assert!(Config::parse("sidebr:\n  width: 40%\n").is_err());
     }
 }

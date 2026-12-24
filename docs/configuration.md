@@ -13,7 +13,9 @@ An unknown key or an incorrect value is an error. `kmux`, `kmux new` and
 layout: tmux
 
 sidebar:
-  width: 48
+  width: 25%
+  min_width: 30
+  max_width: 70
   align: top
   keys:
     o: xdg-open "$KMUX_DIR"
@@ -44,7 +46,9 @@ agents:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `layout` | `tmux` or `kitty` | `tmux` | Where the slot is: a tmux pane or a [kitty split](#layout-kitty) |
-| `sidebar.width` | number, 10 or more | `56` | Width of the sidebar in columns |
+| `sidebar.width` | percentage, `10%` to `90%` | `20%` | Width of the sidebar as a part of the terminal width. |
+| `sidebar.min_width` | number, 10 or more | `30` | Minimum width of the sidebar in columns |
+| `sidebar.max_width` | number, `min_width` or more | `60` | Maximum width of the sidebar in columns |
 | `sidebar.align` | `top`, `middle` or `bottom` | `middle` | Vertical position of the agent list |
 | `sidebar.keys` | map | empty | Your own [sidebar keys](#sidebarkeys) |
 | `status_dir` | path | `/tmp/kmux-$UID/status` | Directory for the status files |
@@ -66,6 +70,15 @@ and `$UID`. It does not replace other variables.
 
 `project_roots` replaces the default list. Include `~/git` if you want to keep
 it.
+
+## Sidebar width
+
+The sidebar gets `width` of the terminal, but not less than `min_width` and not
+more than `max_width`.
+
+With `layout: tmux`, kmux applies the limits again when the terminal changes
+size. With `layout: kitty`, kmux applies them only when it opens the split; then
+kitty keeps the proportion.
 
 ## Sandbox
 

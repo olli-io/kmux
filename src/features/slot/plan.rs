@@ -1,5 +1,6 @@
 //! The pure planner of the UI window: show an agent (4.3) and repair (4.4).
 
+use crate::config::Width;
 use crate::domain::AgentId;
 use crate::tmux::{Pane, Role, Snapshot, Tag, TmuxCmd, options, snapshot::Client};
 use std::collections::BTreeSet;
@@ -17,7 +18,7 @@ pub enum Show {
 #[derive(Debug, Clone)]
 pub struct Want {
     pub show: Show,
-    pub sidebar_width: u16,
+    pub sidebar_width: Width,
     /// The shell command of the sidebar pane.
     pub sidebar_cmd: String,
     /// The shell command that shows the text of the empty slot.
@@ -219,7 +220,7 @@ pub fn plan(snap: &Snapshot, want: &Want) -> Vec<TmuxCmd> {
         return snap.slots().map(|p| TmuxCmd::kill_pane(&p.id)).collect();
     };
 
-    let width = want.sidebar_width;
+    let width = want.sidebar_width.columns(ui.window_width);
     let Some(sidebar) = ui.sidebar else {
         // The sidebar pane is gone: make it again at the left of the window.
         return ui
@@ -359,7 +360,11 @@ mod tests {
     fn want(show: Show) -> Want {
         Want {
             show,
-            sidebar_width: 32,
+            sidebar_width: Width {
+                percent: crate::config::Percent::try_from(serde_yaml::Value::from("16%")).unwrap(),
+                min: 10,
+                max: 60,
+            },
             sidebar_cmd: "SIDEBAR".to_string(),
             placeholder_cmd: "PLACEHOLDER".to_string(),
             slot_tty: None,
@@ -545,9 +550,17 @@ mod tests {
             args(&plan(&s, &want(Show::Keep))),
             ["resize-pane -t %1 -x 32"]
         );
+        // The width follows the window.
+        for pane in &mut s.panes {
+            pane.window_width = 300;
+        }
+        assert_eq!(
+            args(&plan(&s, &want(Show::Keep))),
+            ["resize-pane -t %1 -x 48"]
+        );
         // A window that is too narrow is left alone.
         for pane in &mut s.panes {
-            pane.window_width = 30;
+            pane.window_width = 11;
         }
         assert!(plan(&s, &want(Show::Keep)).is_empty());
     }

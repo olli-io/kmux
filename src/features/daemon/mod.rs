@@ -109,7 +109,7 @@ impl Daemon {
     fn want(&self, show: Show) -> slot::Want {
         slot::Want {
             show,
-            sidebar_width: self.config.sidebar.width,
+            sidebar_width: self.config.sidebar.width(),
             sidebar_cmd: self.sidebar_cmd.clone(),
             placeholder_cmd: self.placeholder_cmd.clone(),
             slot_tty: self.slot_term().map(|(_, term)| term.tty.clone()),

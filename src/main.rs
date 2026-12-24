@@ -73,7 +73,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 && kitty::is_window()
                 && !tmux::inside(tmux.socket())
             {
-                kitty::launch(tmux.socket(), config.sidebar.width)?;
+                kitty::launch(tmux.socket(), config.sidebar.width())?;
             }
             open::attach(&tmux)?;
         }

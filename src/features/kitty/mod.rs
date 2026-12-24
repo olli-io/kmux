@@ -1,6 +1,7 @@
 //! kitty: the sidebar and the slot as two kitty windows (splits), with
 //! kitty remote control (`kitty @`).
 
+use crate::config::Width;
 use crate::proto::KittyWindow;
 use crate::tmux::options;
 use anyhow::{Context, Result, bail};
@@ -47,22 +48,22 @@ pub fn focus(window: &KittyWindow) {
 
 /// The percentage of the window that the new split gets, so that the
 /// sidebar keeps `sidebar` columns of `columns`.
-pub fn bias(columns: u16, sidebar: u16) -> u16 {
+pub fn bias(columns: u16, sidebar: u16) -> f32 {
     if columns <= sidebar {
-        return 50;
+        return 50.0;
     }
-    let rest = u32::from(columns - sidebar) * 100 / u32::from(columns);
-    (rest as u16).clamp(10, 95)
+    (f32::from(columns - sidebar) * 100.0 / f32::from(columns)).clamp(10.0, 90.0)
 }
 
 /// `kitty @ launch`: a split to the right of this window that runs
-/// `kmux slot` against the same tmux server. The focus stays here.
-pub fn launch_args(exe: &str, tmux_socket: &Path, bias: u16) -> Vec<String> {
+/// `kmux slot` against the same tmux server. The split gets `bias` percent
+/// of the width. The focus stays here.
+pub fn launch_args(exe: &str, tmux_socket: &Path, bias: f32) -> Vec<String> {
     vec![
         "@".to_string(),
         "launch".to_string(),
         "--location=vsplit".to_string(),
-        format!("--bias={bias}"),
+        format!("--bias={bias:.1}"),
         "--keep-focus".to_string(),
         "--cwd=current".to_string(),
         "--env".to_string(),
@@ -79,7 +80,7 @@ pub fn is_window() -> bool {
 
 /// `layout: kitty`: open the slot in a split to the right of this kitty
 /// window. The caller then opens the UI in this window.
-pub fn launch(tmux_socket: &Path, sidebar_width: u16) -> Result<()> {
+pub fn launch(tmux_socket: &Path, sidebar_width: Width) -> Result<()> {
     if !is_window() {
         bail!("this terminal is not a kitty window");
     }
@@ -88,7 +89,7 @@ pub fn launch(tmux_socket: &Path, sidebar_width: u16) -> Result<()> {
     let args = launch_args(
         &exe.display().to_string(),
         tmux_socket,
-        bias(columns, sidebar_width),
+        bias(columns, sidebar_width.columns(columns)),
     );
     let status = Command::new("kitty")
         .args(args)
@@ -109,8 +110,9 @@ mod tests {
 
     #[test]
     fn the_split_leaves_the_sidebar_width() {
-        assert_eq!(bias(220, 55), 75);
-        assert_eq!(bias(40, 55), 50);
-        assert_eq!(bias(56, 55), 10);
+        assert_eq!(bias(200, 40), 80.0);
+        assert_eq!(bias(80, 30), 62.5);
+        assert_eq!(bias(30, 30), 50.0);
+        assert_eq!(bias(31, 30), 10.0);
     }
 }

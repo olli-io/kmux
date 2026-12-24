@@ -293,6 +293,13 @@ impl Env {
         .to_string()
     }
 
+    /// The sidebar has the default 20% of the UI window, 30 to 60 columns. The border between
+    /// the two panes is one column.
+    pub fn sidebar_width_ok(&self) -> bool {
+        let window = self.ui_panes().iter().map(|p| p.width).sum::<u16>() + 1;
+        self.sidebar().width == (window * 20 / 100).clamp(30, 60)
+    }
+
     /// Open the UI from a terminal, as the user does. With agents, the first
     /// agent of the list is in the slot. Returns the pane id of the terminal.
     pub fn open_ui_as_user(&self) -> String {
@@ -307,7 +314,7 @@ impl Env {
                 }
             }) && self.clients(&self.sidebar().session_id) == 1
         });
-        self.wait("the sidebar width", || self.sidebar().width == 56);
+        self.wait("the sidebar width", || self.sidebar_width_ok());
         terminal
     }
 

@@ -23,7 +23,7 @@ fn assert_invariants(env: &Env) {
         assert!(!pane.agent.is_empty() || pane.role == "slot", "{panes:#?}");
     }
     env.assert_agents_at_home();
-    assert_eq!(env.sidebar().width, 56);
+    assert!(env.sidebar_width_ok(), "{panes:#?}");
 }
 
 /// The daemon writes its log on a different thread: wait for the first line.
@@ -119,7 +119,7 @@ fn invariants_hold_after_the_agent_on_view_stops() {
     // A different agent exists: it comes into the slot.
     env.tmux(&["kill-pane", "-t", &env.pane_of(&a).id]);
     env.wait("the other agent is in the slot", || env.on_view() == b);
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
     // tmux removed the empty home session.
     assert!(env.panes().iter().all(|p| p.agent != a));
@@ -131,7 +131,7 @@ fn invariants_hold_after_the_agent_on_view_stops() {
         env.slot()
             .is_some_and(|p| p.active && env.capture(&p.id).contains("filter:"))
     });
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
     assert_eq!(
         env.panes().iter().filter(|p| p.session != "base").count(),
@@ -227,7 +227,7 @@ fn a_workmux_sidebar_is_removed_from_kmux_sessions() {
     env.wait("the workmux sidebars are gone", || {
         env.panes().iter().all(|p| p.id != in_ui && p.id != at_home)
     });
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
     assert!(
         env.panes().iter().any(|p| p.id == of_user),
@@ -258,7 +258,7 @@ fn invariants_hold_after_the_slot_pane_is_killed() {
     env.wait("a new slot pane", || {
         env.slot().is_some_and(|p| p.role == "slot" && p.id != old)
     });
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
 
     // An agent is on view and the slot pane in its home session is killed:
@@ -302,7 +302,7 @@ fn invariants_hold_after_the_window_is_resized() {
     env.wait("the window is 120 columns", || {
         env.ui_panes().iter().map(|p| p.width).sum::<u16>() == 119
     });
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
     assert_eq!(env.on_view(), a);
 }
@@ -319,7 +319,7 @@ fn the_sidebar_pane_is_made_again() {
             .iter()
             .any(|p| p.role == "sidebar" && p.id != old)
     });
-    env.wait("the sidebar width", || env.sidebar().width == 56);
+    env.wait("the sidebar width", || env.sidebar_width_ok());
     assert_invariants(&env);
     // The sidebar is the left pane.
     let left = env.tmux(&[

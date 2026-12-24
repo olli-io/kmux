@@ -106,7 +106,7 @@ The same pass repairs the window after an event:
 | The slot is empty | `split-window` a new slot pane to the right of the sidebar. |
 | An agent is on view and no slot pane exists | `new-session -d` with the slot pane: a new home for that agent. |
 | A second slot pane exists | Kill it. |
-| The sidebar width is wrong | `resize-pane -x <width>` on the sidebar. |
+| The sidebar width is wrong | `resize-pane -x <columns>` on the sidebar. The columns are `sidebar.width` percent of the window, from `sidebar.min_width` to `sidebar.max_width`. |
 | A home session has more panes or windows | Leave it. It belongs to the user. |
 | The sidebar pane is gone | Respawn it. |
 | No UI window exists | Kill the slot pane. |
