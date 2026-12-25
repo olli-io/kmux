@@ -244,6 +244,23 @@ code.
 is `working` or `waiting`: an agent that is `done` or `paused` or has no status stops
 at once. Repair (section 4.4) does the rest.
 
+### 5.3.1 Restart
+
+`r` in the sidebar starts the agent again. It asks first by the same rule as
+`x`. The daemon runs `respawn-pane -k` on the agent pane with no command:
+tmux stops the process and starts the command of the pane again, in its
+start directory. The pane stays, thus the agent keeps its id, its options
+and its place (the slot or its home session). The command gets `KMUX_AGENT`
+and `KMUX_STATUS_DIR` again, because the pane of the agent on view is not in
+its home session. The daemon then writes the status `clear` for the agent:
+the new process has no status.
+
+The command is the command that the pane started with. A change of the
+config applies only to a new agent. The agent continues its conversation
+because its command does this: each default command of section 9 is
+`<cli> --continue || <cli>`. kmux adds no argument, because the agent CLI can
+be in a wrapper (a sandbox).
+
 ### 5.4 Attach from a different terminal
 
 A pane is in one window only. Thus a terminal on the home session of the
@@ -282,7 +299,7 @@ is. A terminal on a different home session shows its agent.
 |---|---|---|
 | tmux | Global hooks at index `[90]` that run `run-shell -b "kmux _notify"` | Pane, session and client changes |
 | Agent CLI | Agent hooks write a status file; the daemon watches the directory | Agent status |
-| Sidebar and CLI | Requests on the unix socket | Show, hide, kill, launch |
+| Sidebar and CLI | Requests on the unix socket | Show, hide, kill, restart, launch |
 | Timer | One safety observation each 5 s while a sidebar is connected, each 30 s if not | Pane titles; events that tmux does not report |
 
 tmux hooks: `pane-exited`, `after-kill-pane`, `session-created`,
@@ -333,6 +350,7 @@ Client to daemon:
 | `show {agent}` / `show {next}` / `show {prev}` | Put the agent in the slot |
 | `hide` | Show no agent in the slot |
 | `kill {agent}` | Stop the agent |
+| `restart {agent}` | Start the agent again in its pane (section 5.3.1) |
 | `picker` / `picker {close}` | Show the picker in the slot / remove it and put the agent back (section 8.4) |
 | `slot {tty, kitty?}` | This connection is the slot terminal (section 4.7). The daemon sends snapshots and `attach` |
 | `notify` | A tmux event occurred |
@@ -515,6 +533,7 @@ The spinner timer runs only while an agent is `working` or its icon hops.
 | `Home` / `End` | First / last |
 | `Enter`, `l` | Show the agent and focus the slot |
 | `a` | The agent picker (section 8.4) in the slot |
+| `r` | Restart the agent (section 5.3.1; asks first if it is `working` or `waiting`) |
 | `x` | Kill the agent (asks first if it is `working` or `waiting`) |
 | a key of `sidebar.keys` | Run its command in `sh`, in the directory of the selected agent (also in `KMUX_DIR`; the pane id of the agent is in `KMUX_PANE`). The key replaces a built-in key. A command that fails gives a message. |
 | `?` | Help |
@@ -628,7 +647,7 @@ agents:
   opencode:
     command: "opencode --continue || opencode"
   pi:
-    command: "pi"
+    command: "pi --continue || pi"
 ```
 
 A user who uses `srt` puts it in `sandbox_command`. An agent that starts

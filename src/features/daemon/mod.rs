@@ -329,6 +329,18 @@ impl Daemon {
         Ok(())
     }
 
+    /// Start the agent again in its pane. The new process has no status.
+    fn restart(&mut self, id: &AgentId) -> Result<()> {
+        let status_dir = self.config.status_dir(self.tmux.socket());
+        let cmds = agents::restart_cmds(&snapshot(&self.tmux)?, id, &status_dir);
+        anyhow::ensure!(!cmds.is_empty(), "no agent {id}");
+        tmux_run(&self.tmux, &cmds)?;
+        status::write_status(&status_dir, id, "clear", now_secs())?;
+        self.inbox.rescan();
+        self.observe()?;
+        Ok(())
+    }
+
     /// Show the picker in the slot: the slot pane in the UI window, or the
     /// terminal of `kmux slot`. `close`: put back the agent that was on view.
     fn picker(&mut self, close: bool) -> Result<()> {
@@ -449,6 +461,7 @@ impl Daemon {
                 .map(|_| ())
                 .map_err(Into::into),
             Request::Kill { agent } => self.kill(&agent),
+            Request::Restart { agent } => self.restart(&agent),
             Request::Picker { close } => self.picker(close),
         };
         if let Err(e) = &result

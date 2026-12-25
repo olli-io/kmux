@@ -63,7 +63,12 @@ agents:
 | --- | --- |
 | `claude` | `claude --continue \|\| claude` |
 | `opencode` | `opencode --continue \|\| opencode` |
-| `pi` | `pi` |
+| `pi` | `pi --continue \|\| pi` |
+
+Each default continues the last conversation of the directory, and starts a
+new one if there is none. `r` in the sidebar runs the command of the agent
+again: a restarted agent continues its conversation only if its command does
+this.
 
 In `status_dir` and `project_roots`, kmux replaces `~` at the start of the path
 and `$UID`. It does not replace other variables.

@@ -262,7 +262,7 @@ impl Config {
         let default = match kind {
             Kind::Claude => "claude --continue || claude",
             Kind::Opencode => "opencode --continue || opencode",
-            Kind::Pi => "pi",
+            Kind::Pi => "pi --continue || pi",
         };
         self.agent(kind).command.as_deref().unwrap_or(default)
     }

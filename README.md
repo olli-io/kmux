@@ -105,6 +105,7 @@ tmux send-keys -t "$(kmux pane claude)" 'hello' Enter
 | `Home` / `End` | Go to the first or last agent |
 | `Enter`, `l` | Show the agent and focus the slot |
 | `a` | Open the picker in the slot |
+| `r` | Restart the agent in its pane, with the command that it started with. The default commands continue the conversation. If it is `working` or `waiting`, kmux asks first: `y` restarts it. |
 | `x` | Stop the agent. If it is `working` or `waiting`, kmux asks first: `y` stops it. |
 | `?` | Show the keys |
 

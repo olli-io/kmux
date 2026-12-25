@@ -56,6 +56,11 @@ pub enum Request {
     Kill {
         agent: AgentId,
     },
+    /// Stop the process of the agent and start its command again, in the
+    /// same pane.
+    Restart {
+        agent: AgentId,
+    },
     /// A tmux event occurred.
     Notify,
     /// Show the picker in the slot. With `close`: remove it and put the

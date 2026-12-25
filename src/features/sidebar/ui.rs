@@ -339,11 +339,13 @@ pub fn tile(
     ]
 }
 
-/// The question before a kill. It is an overlay: it takes no rows of the
-/// layout, thus the list does not move.
+/// The question before a kill or a restart. It is an overlay: it takes no
+/// rows of the layout, thus the list does not move.
 fn confirm_line(app: &App) -> Option<Line<'static>> {
-    let Mode::ConfirmStop(id) = &app.mode else {
-        return None;
+    let (verb, id) = match &app.mode {
+        Mode::ConfirmStop(id) => ("kill", id),
+        Mode::ConfirmRestart(id) => ("restart", id),
+        _ => return None,
     };
     let name = app
         .agents()
@@ -351,7 +353,7 @@ fn confirm_line(app: &App) -> Option<Line<'static>> {
         .find(|a| &a.id == id)
         .map_or_else(|| id.to_string(), |a| format!("{} · {}", a.kind, a.label()));
     Some(Line::styled(
-        format!("kill {name}? y/n"),
+        format!("{verb} {name}? y/n"),
         Style::default().fg(DANGER),
     ))
 }
@@ -681,6 +683,9 @@ mod tests {
         let text = render(&mut app, 40, 12).join("\n");
         assert!(text.contains("! session x has more than one pane"));
         assert!(text.contains("kill claude · app? y/n"));
+        app.mode = Mode::ConfirmRestart(app.selected().unwrap().id.clone());
+        let text = render(&mut app, 40, 12).join("\n");
+        assert!(text.contains("restart claude · app? y/n"));
     }
 
     #[test]

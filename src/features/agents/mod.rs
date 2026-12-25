@@ -216,6 +216,28 @@ pub fn kill_cmds(snap: &Snapshot, id: &AgentId) -> Vec<TmuxCmd> {
         .collect()
 }
 
+/// Daemon handler: the commands that start an agent again. The pane stays,
+/// with its command and its start directory, thus the agent keeps its
+/// place and its options. The pane of the agent on view is in the UI
+/// session, which does not have the environment of the home session.
+pub fn restart_cmds(snap: &Snapshot, id: &AgentId, status_dir: &Path) -> Vec<TmuxCmd> {
+    snap.agent(id)
+        .map(|pane| {
+            TmuxCmd::new([
+                "respawn-pane".to_string(),
+                "-k".into(),
+                "-t".into(),
+                pane.id.clone(),
+                "-e".into(),
+                format!("{AGENT_ENV}={id}"),
+                "-e".into(),
+                format!("{STATUS_DIR_ENV}={}", status_dir.display()),
+            ])
+        })
+        .into_iter()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,7 +267,7 @@ mod tests {
             cmd.args
                 .contains(&format!("KMUX_STATUS_DIR={}", status_dir.display()))
         );
-        assert_eq!(cmd.args.last().unwrap(), "pi");
+        assert_eq!(cmd.args.last().unwrap(), "pi --continue || pi");
         assert_eq!(
             cmd.tags,
             vec![
@@ -300,6 +322,31 @@ mod tests {
             cmd.tags.last().unwrap(),
             &Tag::pane(options::SANDBOX, "srt")
         );
+    }
+
+    #[test]
+    fn restart_respawns_the_pane_with_the_agent_environment() {
+        let id = AgentId::parse("pi:/g/app").unwrap();
+        let snap = Snapshot {
+            panes: vec![fixture::agent("%3", "$a", id.as_str())],
+            ..Default::default()
+        };
+        let cmds = restart_cmds(&snap, &id, Path::new("/s"));
+        assert_eq!(
+            cmds[0].args,
+            [
+                "respawn-pane",
+                "-k",
+                "-t",
+                "%3",
+                "-e",
+                "KMUX_AGENT=pi:/g/app",
+                "-e",
+                "KMUX_STATUS_DIR=/s"
+            ]
+        );
+        let other = AgentId::parse("pi:/g/other").unwrap();
+        assert!(restart_cmds(&snap, &other, Path::new("/s")).is_empty());
     }
 
     #[test]

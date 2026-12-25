@@ -20,6 +20,8 @@ pub enum Mode {
     Help,
     /// Ask before the agent is stopped.
     ConfirmStop(AgentId),
+    /// Ask before the agent is started again.
+    ConfirmRestart(AgentId),
 }
 
 pub struct App {
@@ -133,7 +135,7 @@ impl App {
         {
             self.status_on_view = Some((id.clone(), ts, now));
         }
-        if let Mode::ConfirmStop(id) = &self.mode
+        if let Mode::ConfirmStop(id) | Mode::ConfirmRestart(id) = &self.mode
             && !self.order_source().iter().any(|a| &a.id == id)
         {
             self.mode = Mode::Normal;
@@ -230,6 +232,10 @@ impl App {
                 return matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
                     .then_some(Request::Kill { agent });
             }
+            Mode::ConfirmRestart(agent) => {
+                return matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
+                    .then_some(Request::Restart { agent });
+            }
             Mode::Normal => {}
         }
         // `command` gives nothing when no agent is selected.
@@ -252,6 +258,16 @@ impl App {
                     self.mode = Mode::ConfirmStop(id);
                 } else {
                     return Some(Request::Kill { agent: id });
+                }
+            }
+            Action::Restart => {
+                // The same rule as for `Stop`.
+                let agent = self.selected()?;
+                let id = agent.id.clone();
+                if matches!(agent.status, Some(Status::Working | Status::Waiting)) {
+                    self.mode = Mode::ConfirmRestart(id);
+                } else {
+                    return Some(Request::Restart { agent: id });
                 }
             }
             Action::Help => self.mode = Mode::Help,
@@ -462,6 +478,27 @@ pub mod tests {
         );
         assert_eq!(app.key(key('x'), now), None);
         assert!(matches!(app.mode, Mode::ConfirmStop(_)));
+    }
+
+    #[test]
+    fn restart_asks_first_only_for_an_agent_that_works_or_waits() {
+        let now = Instant::now();
+        let restart = Some(Request::Restart {
+            agent: AgentId::parse("claude:/git/a").unwrap(),
+        });
+        let mut app = App::default();
+        app.set_snapshot(Some(snapshot(vec![agent("a", Some(Status::Done), 0)])), now);
+        assert_eq!(app.key(key('r'), now), restart);
+        app.set_snapshot(
+            Some(snapshot(vec![agent("a", Some(Status::Working), 0)])),
+            now,
+        );
+        assert_eq!(app.key(key('r'), now), None);
+        assert!(matches!(app.mode, Mode::ConfirmRestart(_)));
+        assert_eq!(app.key(key('n'), now), None);
+        assert_eq!(app.mode, Mode::Normal);
+        app.key(key('r'), now);
+        assert_eq!(app.key(key('y'), now), restart);
     }
 
     #[test]

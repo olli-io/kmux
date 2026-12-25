@@ -78,6 +78,42 @@ fn x_stops_an_agent_that_is_done_with_no_question() {
     });
 }
 
+/// `r` starts the agent on view again: the pane stays, the process is new
+/// and has the kmux environment, the status is gone.
+#[test]
+fn r_restarts_the_agent_in_its_pane() {
+    let env = Env::new();
+    let a = env.agent("claude", "alpha");
+    env.open_ui_as_user();
+    assert_eq!(env.on_view(), a);
+    report(&env, &a, "done");
+    env.wait("status done", || env.agent_field(&a, "status") == "done");
+    let sidebar = env.sidebar().id;
+    env.wait("the tile", || env.capture(&sidebar).contains("alpha"));
+    let pane = env.pane_of(&a).id;
+    let pid = || {
+        env.tmux(&["display-message", "-p", "-t", &pane, "#{pane_pid}"])
+            .trim()
+            .to_string()
+    };
+    let old = pid();
+
+    env.keys(&sidebar, &["r"]);
+    env.wait("a new process", || pid() != old);
+    assert_eq!(env.pane_of(&a).id, pane);
+    assert_eq!(env.on_view(), a);
+    env.wait("no status", || env.agent_field(&a, "status").is_null());
+    let environ = std::fs::read(format!("/proc/{}/environ", pid())).unwrap();
+    let environ = String::from_utf8_lossy(&environ);
+    assert!(environ.contains(&format!("KMUX_AGENT={a}")), "{environ}");
+    assert!(
+        environ.contains(&format!("KMUX_STATUS_DIR={}", env.status_dir().display())),
+        "{environ}"
+    );
+    let cwd = std::fs::read_link(format!("/proc/{}/cwd", pid())).unwrap();
+    assert_eq!(cwd, env.path("projects/alpha").canonicalize().unwrap());
+}
+
 #[test]
 fn the_sidebar_shows_no_daemon_and_connects_again() {
     let env = Env::new();
